@@ -79,14 +79,75 @@ namespace SimCardReader
             return trimmed;
         }
 
-        public int GetRemainingPinAttempts()
+                public int GetRemainingPinAttempts()
         {
-            byte[] res = SendApdu(Cla, 0x20, 0x00, 0x01, 0x00);
-            if (res.Length >= 2 && res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+            byte[] refs = Cla == 0x00 ? new byte[] { 0x01, 0x81, 0x0A } : new byte[] { 0x01 };
+            foreach (byte pinRef in refs)
             {
-                return res[1] & 0x0F;
+                byte[] res = SendApdu(Cla, 0x20, 0x00, pinRef, 0x00);
+                if (res.Length >= 2 && res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+                {
+                    return res[1] & 0x0F;
+                }
             }
             return -1;
+        }
+
+        public bool VerifyPin(string pin, out int remainingAttempts, out string? error)
+        {
+            remainingAttempts = -1;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(pin) || pin.Length < 4 || pin.Length > 8)
+            {
+                error = "PIN mora imati između 4 i 8 cifara.";
+                return false;
+            }
+
+            byte[] refs = Cla == 0x00 ? new byte[] { 0x01, 0x81, 0x0A } : new byte[] { 0x01 };
+            byte[] lastRes = Array.Empty<byte>();
+
+            foreach (byte pinRef in refs)
+            {
+                byte[] cmd = new byte[13];
+                cmd[0] = Cla;
+                cmd[1] = 0x20; // VERIFY
+                cmd[2] = 0x00;
+                cmd[3] = pinRef; // 0x01 (GSM), 0x81 (USIM Global PIN) ili 0x0A (USIM Local PIN)
+                cmd[4] = 0x08;
+
+                for (int i = 0; i < 8; i++)
+                    cmd[5 + i] = i < pin.Length ? (byte)pin[i] : (byte)0xFF;
+
+                byte[] res = SendApdu(cmd);
+                lastRes = res;
+
+                if (res.Length >= 2)
+                {
+                    if (res[0] == 0x90 && res[1] == 0x00) return true;
+
+                    // Ako ova referenca ne postoji na kartici (6A 88), probaj sledeću bez trošenja pokušaja
+                    if (res[0] == 0x6A && res[1] == 0x88) continue;
+
+                    if (res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+                    {
+                        remainingAttempts = res[1] & 0x0F;
+                        error = remainingAttempts > 0
+                            ? $"Pogrešan PIN! Preostalo pokušaja: {remainingAttempts}"
+                            : "SIM kartica je ZAKLJUČANA (potreban PUK kod)!";
+                        return false;
+                    }
+                    if (res[0] == 0x69 && res[1] == 0x83)
+                    {
+                        remainingAttempts = 0;
+                        error = "PIN je blokiran (0 preostalih pokušaja). Potreban je PUK kod.";
+                        return false;
+                    }
+                }
+            }
+
+            error = $"Neočekivan odgovor kartice: {BitConverter.ToString(lastRes)}";
+            return false;
         }
 
         public bool VerifyPin(string pin, out int remainingAttempts, out string? error)
