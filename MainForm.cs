@@ -49,6 +49,45 @@ namespace SimCardReader
             _btnRead.FlatAppearance.BorderSize = 0;
             _btnRead.Click += BtnRead_Click;
 
+                        var btnPin = new Button
+            {
+                Text = "🔒 Unesi PIN",
+                Width = 140,
+                Height = 38,
+                Location = new Point(285, 10),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(55, 60, 70),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnPin.FlatAppearance.BorderSize = 0;
+            btnPin.Click += (s, e) =>
+            {
+                using var card = new SmartCardConnection();
+                if (!card.ConnectFirstAvailableReader(out _, out string err))
+                {
+                    MessageBox.Show(err, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                var fs = new Iso7816FileSystem(card);
+                fs.IsPinRequired(out int attempts); // Postavlja ispravan CLA (0x00 ili 0xA0) i čita broj pokušaja
+
+                string pin = ShowPinPrompt(attempts > 0 ? attempts : 3);
+                if (pin != null)
+                {
+                    if (card.VerifyPin(pin, out int rem, out string pinErr))
+                    {
+                        MessageBox.Show("Kartica je uspešno otključana! Sada kliknite na Učitaj podatke.", "Uspeh", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    else
+                    {
+                        MessageBox.Show(pinErr, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }
+            };
+            topPanel.Controls.Add(btnPin);
+
             _lblStatus = new Label
             {
                 Text = "Spremno. Povežite USB čitač i kliknite na dugme.",
@@ -124,10 +163,10 @@ namespace SimCardReader
             Load += (s, e) => { _splitContainer.SplitterDistance = 400; };
         }
 
-        private void BtnRead_Click(object sender, EventArgs e)
+                private void BtnRead_Click(object sender, EventArgs e)
         {
             _btnRead.Enabled = false;
-            _lblStatus.Text = "Čitanje EEPROM memorije kartice...";
+            _lblStatus.Text = "Povezivanje sa čitačem...";
             Application.DoEvents();
 
             try
@@ -141,12 +180,50 @@ namespace SimCardReader
                 }
 
                 var fs = new Iso7816FileSystem(card);
+
+                // Provera da li kartica traži PIN1 kod
+                if (fs.IsPinRequired(out int attempts))
+                {
+                    if (attempts == 0)
+                    {
+                        MessageBox.Show("Ova SIM kartica je blokirana (0 preostalih PIN pokušaja). Potreban je PUK kod.", "Kartica blokirana", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        _lblStatus.Text = "Kartica blokirana (PUK required).";
+                        return;
+                    }
+
+                    bool unlocked = false;
+                    while (attempts > 0 && !unlocked)
+                    {
+                        string enteredPin = ShowPinPrompt(attempts);
+                        if (enteredPin == null) // Korisnik je kliknuo Otkaži
+                        {
+                            _lblStatus.Text = "Unos PIN-a otkazan. Čitanje samo javnih podataka...";
+                            break;
+                        }
+
+                        if (card.VerifyPin(enteredPin, out int rem, out string pinError))
+                        {
+                            unlocked = true;
+                            _lblStatus.Text = "PIN prihvaćen! Čitanje podataka...";
+                            Application.DoEvents();
+                        }
+                        else
+                        {
+                            attempts = rem >= 0 ? rem : attempts - 1;
+                            MessageBox.Show(pinError, "Greška pri otključavanju", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    }
+                }
+
+                _lblStatus.Text = "Čitanje EEPROM memorije kartice...";
+                Application.DoEvents();
+
                 _lastData = fs.ReadFullCardData();
 
                 PopulateTree(_lastData);
                 RenderChat(_lastData);
 
-                _lblStatus.Text = $"Povezano: {readerName} | Učitano kontakata: {_lastData.Contacts.Count} | Poruka: {_lastData.Messages.Count}";
+                _lblStatus.Text = $"Povezano: {readerName} | Kontakti: {_lastData.Contacts.Count} | Poruke: {_lastData.Messages.Count}";
             }
             catch (Exception ex)
             {
@@ -157,6 +234,89 @@ namespace SimCardReader
             {
                 _btnRead.Enabled = true;
             }
+        }
+
+        private string ShowPinPrompt(int remainingAttempts)
+        {
+            using var prompt = new Form
+            {
+                Width = 380,
+                Height = 200,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                Text = "🔒 SIM Kartica je zaključana PIN-om",
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.FromArgb(32, 35, 42),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 10f)
+            };
+
+            var lblInfo = new Label
+            {
+                Left = 20,
+                Top = 18,
+                Width = 325,
+                Height = 40,
+                Text = $"Unesite PIN1 kod (4–8 cifara).\nPreostalo pokušaja pre blokade: {remainingAttempts}",
+                ForeColor = remainingAttempts == 1 ? Color.FromArgb(224, 108, 117) : Color.LightGray
+            };
+
+            var txtPin = new TextBox
+            {
+                Left = 20,
+                Top = 68,
+                Width = 325,
+                MaxLength = 8,
+                PasswordChar = '●',
+                BackColor = Color.FromArgb(24, 26, 31),
+                ForeColor = Color.White,
+                Font = new Font("Consolas", 12f)
+            };
+
+            // Dozvoli unos samo cifara
+            txtPin.KeyPress += (s, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+                    e.Handled = true;
+            };
+
+            var btnOk = new Button
+            {
+                Text = "Otključaj",
+                Left = 175,
+                Top = 112,
+                Width = 80,
+                Height = 32,
+                DialogResult = DialogResult.OK,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(0, 122, 204),
+                ForeColor = Color.White
+            };
+            btnOk.FlatAppearance.BorderSize = 0;
+
+            var btnCancel = new Button
+            {
+                Text = "Otkaži",
+                Left = 265,
+                Top = 112,
+                Width = 80,
+                Height = 32,
+                DialogResult = DialogResult.Cancel,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(55, 60, 70),
+                ForeColor = Color.White
+            };
+            btnCancel.FlatAppearance.BorderSize = 0;
+
+            prompt.Controls.Add(lblInfo);
+            prompt.Controls.Add(txtPin);
+            prompt.Controls.Add(btnOk);
+            prompt.Controls.Add(btnCancel);
+            prompt.AcceptButton = btnOk;
+            prompt.CancelButton = btnCancel;
+
+            return prompt.ShowDialog(this) == DialogResult.OK ? txtPin.Text : null;
         }
 
         private void PopulateTree(SimDumpResult data)

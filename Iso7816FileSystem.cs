@@ -14,32 +14,88 @@ namespace SimCardReader
             _card = card;
         }
 
+        private void DetectCardProtocol()
+        {
+            // Pokušaj selektovanja moderne 4G/5G USIM aplikacije (AID: A0 00 00 00 87 10 02)
+            byte[] usimSelect = _card.SendApdu(0x00, 0xA4, 0x04, 0x00, 0x07, 0xA0, 0x00, 0x00, 0x00, 0x87, 0x10, 0x02);
+            if (usimSelect.Length >= 2 && (usimSelect[0] == 0x90 || usimSelect[0] == 0x61))
+            {
+                _card.Cla = 0x00; // Moderna USIM kartica
+            }
+            else
+            {
+                _card.Cla = 0xA0; // Klasična 2G GSM kartica
+            }
+        }
+
+        public bool IsPinRequired(out int remainingAttempts)
+        {
+            remainingAttempts = 3;
+            DetectCardProtocol();
+
+            // Provera direktno preko VERIFY statusa bez trošenja pokušaja
+            int attempts = _card.GetRemainingPinAttempts();
+            if (attempts >= 0)
+            {
+                remainingAttempts = attempts;
+                return true;
+            }
+
+            // Dodatna provera pokušajem čitanja IMSI fajla
+            SelectFile(0x3F, 0x00);
+            if (_card.Cla == 0xA0) SelectFile(0x7F, 0x20);
+            else DetectCardProtocol();
+
+            byte[] selImsi = SelectFile(0x6F, 0x07);
+            if (selImsi.Length >= 2 && (selImsi[0] == 0x9F || selImsi[0] == 0x61 || selImsi[0] == 0x90))
+            {
+                byte[] testRead = _card.SendApdu(_card.Cla, 0xB0, 0x00, 0x00, 0x01);
+                if (testRead.Length >= 2 && ((testRead[0] == 0x98 && testRead[1] == 0x04) || (testRead[0] == 0x69 && testRead[1] == 0x82)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public SimDumpResult ReadFullCardData()
         {
             var result = new SimDumpResult();
+            DetectCardProtocol();
 
-            // 1. [3F00] Master File
+            // 1. [3F00] Master File (ICCID)
             SelectFile(0x3F, 0x00);
-            byte[] iccidRaw = ReadTransparentEf(0x2F, 0xE2);
+            byte[]? iccidRaw = ReadTransparentEf(0x2F, 0xE2);
             if (iccidRaw != null)
             {
                 result.Iccid = GsmDecoders.DecodeBcd(iccidRaw, 0, iccidRaw.Length).TrimEnd('F');
             }
 
-            // 2. [7F20] DF_GSM
-            SelectFile(0x3F, 0x00);
-            byte[] selGsm = SelectFile(0x7F, 0x20);
-            if (selGsm.Length >= 2 && selGsm[0] == 0x9F)
+            // 2. [7F20] DF_GSM ili USIM ADF
+            bool hasNetworkDir = false;
+            if (_card.Cla == 0xA0)
             {
-                byte[] spn = ReadTransparentEf(0x6F, 0x46);
+                SelectFile(0x3F, 0x00);
+                byte[] selGsm = SelectFile(0x7F, 0x20);
+                hasNetworkDir = selGsm.Length >= 2 && selGsm[0] == 0x9F;
+            }
+            else
+            {
+                DetectCardProtocol(); // Ponovo selektuje USIM ADF
+                hasNetworkDir = true;
+            }
+
+            if (hasNetworkDir)
+            {
+                byte[]? spn = ReadTransparentEf(0x6F, 0x46);
                 if (spn != null && spn.Length > 1)
                     result.OperatorName = Encoding.ASCII.GetString(spn, 1, spn.Length - 1).Replace("\xFF", "").Replace("?", "").Trim();
 
-                byte[] imsiRaw = ReadTransparentEf(0x6F, 0x07);
+                byte[]? imsiRaw = ReadTransparentEf(0x6F, 0x07);
                 if (imsiRaw != null && imsiRaw.Length >= 9)
                     result.Imsi = GsmDecoders.DecodeBcd(imsiRaw, 1, 8).Substring(1);
 
-                byte[] loci = ReadTransparentEf(0x6F, 0x7E);
+                byte[]? loci = ReadTransparentEf(0x6F, 0x7E);
                 if (loci != null && loci.Length >= 11)
                 {
                     string mcc = $"{loci[4] & 0x0F}{loci[4] >> 4}{loci[5] & 0x0F}";
@@ -48,10 +104,10 @@ namespace SimCardReader
                     result.LocationInfo = $"MCC={mcc}, MNC={mnc}, LAC={lac} (0x{lac:X4})";
                 }
 
-                byte[] kc = ReadTransparentEf(0x6F, 0x20);
+                byte[]? kc = ReadTransparentEf(0x6F, 0x20);
                 if (kc != null) result.KcKey = BitConverter.ToString(kc);
 
-                byte[] kcGprs = ReadTransparentEf(0x6F, 0x52);
+                byte[]? kcGprs = ReadTransparentEf(0x6F, 0x52);
                 if (kcGprs != null) result.KcGprsKey = BitConverter.ToString(kcGprs);
 
                 result.ForbiddenNetworks = ParsePlmnList(ReadTransparentEf(0x6F, 0x7B), 3);
@@ -61,14 +117,14 @@ namespace SimCardReader
             // 3. [7F10] DF_TELECOM
             SelectFile(0x3F, 0x00);
             byte[] selTel = SelectFile(0x7F, 0x10);
-            if (selTel.Length >= 2 && selTel[0] == 0x9F)
+            if (selTel.Length >= 2 && (selTel[0] == 0x9F || selTel[0] == 0x61 || selTel[0] == 0x90))
             {
                 ReadPhonebook(result);
                 ReadLastDialed(result);
                 ReadSmsMessages(result);
             }
 
-            // 4. Uparivanje brojeva iz SMS poruka sa učitanim imenikom
+            // Uparivanje brojeva iz SMS poruka sa imenikom
             var contactLookup = new Dictionary<string, string>();
             foreach (var c in result.Contacts)
             {
@@ -82,13 +138,12 @@ namespace SimCardReader
             foreach (var msg in result.Messages)
             {
                 string normSender = GsmDecoders.NormalizePhoneNumber(msg.SenderNumber);
-                if (!string.IsNullOrEmpty(normSender) && contactLookup.TryGetValue(normSender, out string foundName))
+                if (!string.IsNullOrEmpty(normSender) && contactLookup.TryGetValue(normSender, out string? foundName))
                 {
                     msg.ContactName = foundName;
                 }
             }
 
-            // Sortiranje poruka hronološki
             result.Messages = result.Messages.OrderBy(m => m.Timestamp).ToList();
             return result;
         }
@@ -96,16 +151,12 @@ namespace SimCardReader
         private void ReadPhonebook(SimDumpResult result)
         {
             byte[] selAdn = SelectFile(0x6F, 0x3A);
-            if (selAdn.Length < 2 || selAdn[0] != 0x9F) return;
-
-            byte[] meta = _card.SendApdu(0xA0, 0xC0, 0x00, 0x00, selAdn[1]);
-            byte recLen = meta[14];
-            int totalRecs = ((meta[2] << 8) | meta[3]) / recLen;
+            if (!TryGetRecordInfo(selAdn, out byte recLen, out int totalRecs)) return;
             int nameLen = recLen - 14;
 
             for (int r = 1; r <= totalRecs; r++)
             {
-                byte[] rec = _card.SendApdu(0xA0, 0xB2, (byte)r, 0x04, recLen);
+                byte[] rec = _card.SendApdu(_card.Cla, 0xB2, (byte)r, 0x04, recLen);
                 if (rec.Length >= recLen + 2 && rec[recLen] == 0x90 && rec[0] != 0xFF)
                 {
                     string name = Encoding.ASCII.GetString(rec, 0, nameLen).Replace("\xFF", "").Replace("?", "").Trim();
@@ -120,16 +171,12 @@ namespace SimCardReader
         private void ReadLastDialed(SimDumpResult result)
         {
             byte[] selLnd = SelectFile(0x6F, 0x44);
-            if (selLnd.Length < 2 || selLnd[0] != 0x9F) return;
-
-            byte[] meta = _card.SendApdu(0xA0, 0xC0, 0x00, 0x00, selLnd[1]);
-            byte recLen = meta[14];
-            int total = ((meta[2] << 8) | meta[3]) / recLen;
+            if (!TryGetRecordInfo(selLnd, out byte recLen, out int total)) return;
             int nameLen = recLen - 14;
 
             for (int r = 1; r <= total; r++)
             {
-                byte[] rec = _card.SendApdu(0xA0, 0xB2, (byte)r, 0x04, recLen);
+                byte[] rec = _card.SendApdu(_card.Cla, 0xB2, (byte)r, 0x04, recLen);
                 if (rec.Length >= recLen + 2 && rec[recLen] == 0x90 && rec[nameLen] != 0xFF && rec[nameLen] > 0)
                 {
                     byte numBytes = rec[nameLen];
@@ -143,15 +190,11 @@ namespace SimCardReader
         private void ReadSmsMessages(SimDumpResult result)
         {
             byte[] selSms = SelectFile(0x6F, 0x3C);
-            if (selSms.Length < 2 || selSms[0] != 0x9F) return;
-
-            byte[] meta = _card.SendApdu(0xA0, 0xC0, 0x00, 0x00, selSms[1]);
-            byte recLen = meta[14];
-            int totalSms = ((meta[2] << 8) | meta[3]) / recLen;
+            if (!TryGetRecordInfo(selSms, out byte recLen, out int totalSms)) return;
 
             for (int r = 1; r <= totalSms; r++)
             {
-                byte[] rec = _card.SendApdu(0xA0, 0xB2, (byte)r, 0x04, recLen);
+                byte[] rec = _card.SendApdu(_card.Cla, 0xB2, (byte)r, 0x04, recLen);
                 if (rec.Length >= recLen + 2 && rec[recLen] == 0x90 && rec[0] != 0x00)
                 {
                     var sms = GsmDecoders.ParseSmsPdu(r, rec, recLen);
@@ -160,20 +203,23 @@ namespace SimCardReader
             }
         }
 
-        private byte[] SelectFile(byte hi, byte lo) => _card.SendApdu(0xA0, 0xA4, 0x00, 0x00, 0x02, hi, lo);
+        private byte[] SelectFile(byte hi, byte lo)
+        {
+            if (_card.Cla == 0x00)
+                return _card.SendApdu(0x00, 0xA4, 0x00, 0x04, 0x02, hi, lo);
+            return _card.SendApdu(0xA0, 0xA4, 0x00, 0x00, 0x02, hi, lo);
+        }
 
-        private byte[] ReadTransparentEf(byte fileHi, byte fileLo)
+        private byte[]? ReadTransparentEf(byte fileHi, byte fileLo)
         {
             byte[] sel = SelectFile(fileHi, fileLo);
-            if (sel.Length < 2 || sel[0] != 0x9F) return null;
+            if (sel.Length < 2 || (sel[0] != 0x9F && sel[0] != 0x61)) return null;
 
-            byte[] meta = _card.SendApdu(0xA0, 0xC0, 0x00, 0x00, sel[1]);
-            if (meta.Length < 4) return null;
-
-            int size = (meta[2] << 8) | meta[3];
+            byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, sel[1]);
+            int size = ParseFileSize(meta);
             if (size <= 0 || size > 255) size = 255;
 
-            byte[] data = _card.SendApdu(0xA0, 0xB0, 0x00, 0x00, (byte)size);
+            byte[] data = _card.SendApdu(_card.Cla, 0xB0, 0x00, 0x00, (byte)size);
             if (data.Length >= size + 2 && data[size] == 0x90)
             {
                 byte[] res = new byte[size];
@@ -183,7 +229,47 @@ namespace SimCardReader
             return null;
         }
 
-        private static List<string> ParsePlmnList(byte[] data, int step)
+        private bool TryGetRecordInfo(byte[] selResponse, out byte recLen, out int totalRecords)
+        {
+            recLen = 0;
+            totalRecords = 0;
+            if (selResponse.Length < 2 || (selResponse[0] != 0x9F && selResponse[0] != 0x61)) return false;
+
+            byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, selResponse[1]);
+            if (_card.Cla == 0xA0 && meta.Length >= 15)
+            {
+                recLen = meta[14];
+                int totalSize = (meta[2] << 8) | meta[3];
+                totalRecords = recLen > 0 ? totalSize / recLen : 0;
+                return totalRecords > 0;
+            }
+            // USIM FCP TLV parsiranje (tag 0x82 za descriptor)
+            for (int i = 0; i + 5 < meta.Length; i++)
+            {
+            if (meta[i] == 0x82 && meta[i + 1] == 0x05)
+            {
+            recLen = meta[i + 5];
+            totalRecords = meta[i + 6];
+            return totalRecords > 0;
+            }
+    }
+            return false;
+}
+                    private int ParseFileSize(byte[] meta)
+        {
+            if (_card.Cla == 0xA0 && meta.Length >= 4)
+                return (meta[2] << 8) | meta[3];
+
+            // USIM FCP TLV parsiranje (tag 0x80 za veličinu fajla)
+            for (int i = 0; i + 3 < meta.Length; i++)
+            {
+                if (meta[i] == 0x80 && meta[i + 1] == 0x02)
+                    return (meta[i + 2] << 8) | meta[i + 3];
+            }
+            return 0;
+        }
+
+        private static List<string> ParsePlmnList(byte[]? data, int step)
         {
             var list = new List<string>();
             if (data == null) return list;

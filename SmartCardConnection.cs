@@ -9,7 +9,7 @@ namespace SimCardReader
         private static extern int SCardEstablishContext(uint dwScope, IntPtr pvReserved1, IntPtr pvReserved2, out IntPtr phContext);
 
         [DllImport("winscard.dll", CharSet = CharSet.Unicode)]
-        private static extern int SCardListReaders(IntPtr hContext, string mszGroups, char[] mszReaders, ref int pcchReaders);
+        private static extern int SCardListReaders(IntPtr hContext, string? mszGroups, char[]? mszReaders, ref int pcchReaders);
 
         [DllImport("winscard.dll", CharSet = CharSet.Unicode)]
         private static extern int SCardConnect(IntPtr hContext, string szReader, uint dwShareMode, uint dwPreferredProtocols, out IntPtr phCard, out uint pdwActiveProtocol);
@@ -33,7 +33,9 @@ namespace SimCardReader
         private IntPtr _card = IntPtr.Zero;
         private IntPtr _pci = IntPtr.Zero;
 
-        public bool ConnectFirstAvailableReader(out string readerName, out string error)
+        public byte Cla { get; set; } = 0xA0; // 0xA0 za 2G GSM, 0x00 za 4G/5G USIM
+
+        public bool ConnectFirstAvailableReader(out string? readerName, out string? error)
         {
             readerName = null;
             error = null;
@@ -77,7 +79,62 @@ namespace SimCardReader
             return trimmed;
         }
 
-        private string FindFirstReader()
+        public int GetRemainingPinAttempts()
+        {
+            byte[] res = SendApdu(Cla, 0x20, 0x00, 0x01, 0x00);
+            if (res.Length >= 2 && res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+            {
+                return res[1] & 0x0F;
+            }
+            return -1;
+        }
+
+        public bool VerifyPin(string pin, out int remainingAttempts, out string? error)
+        {
+            remainingAttempts = -1;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(pin) || pin.Length < 4 || pin.Length > 8)
+            {
+                error = "PIN mora imati između 4 i 8 cifara.";
+                return false;
+            }
+
+            byte[] cmd = new byte[13];
+            cmd[0] = Cla;
+            cmd[1] = 0x20; // VERIFY
+            cmd[2] = 0x00;
+            cmd[3] = 0x01; // PIN1
+            cmd[4] = 0x08;
+
+            for (int i = 0; i < 8; i++)
+                cmd[5 + i] = i < pin.Length ? (byte)pin[i] : (byte)0xFF;
+
+            byte[] res = SendApdu(cmd);
+            if (res.Length >= 2)
+            {
+                if (res[0] == 0x90 && res[1] == 0x00) return true;
+                if (res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+                {
+                    remainingAttempts = res[1] & 0x0F;
+                    error = remainingAttempts > 0
+                        ? $"Pogrešan PIN! Preostalo pokušaja: {remainingAttempts}"
+                        : "SIM kartica je ZAKLJUČANA (potreban PUK kod)!";
+                    return false;
+                }
+                if (res[0] == 0x69 && res[1] == 0x83)
+                {
+                    remainingAttempts = 0;
+                    error = "PIN je blokiran (0 preostalih pokušaja). Potreban je PUK kod.";
+                    return false;
+                }
+            }
+
+            error = $"Neočekivan odgovor kartice: {BitConverter.ToString(res)}";
+            return false;
+        }
+
+        private string? FindFirstReader()
         {
             int pcchReaders = 0;
             SCardListReaders(_context, null, null, ref pcchReaders);
