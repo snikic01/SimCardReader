@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace SimCardReader
@@ -13,80 +14,86 @@ namespace SimCardReader
             _card = card;
         }
 
-        public void ReadMasterFile()
+        public SimDumpResult ReadFullCardData()
         {
-            Console.WriteLine("\n--- [3F00] MASTER FILE (MF) ---");
-            SelectFile(0x3F, 0x00);
+            var result = new SimDumpResult();
 
+            // 1. [3F00] Master File
+            SelectFile(0x3F, 0x00);
             byte[] iccidRaw = ReadTransparentEf(0x2F, 0xE2);
             if (iccidRaw != null)
             {
-                string iccid = GsmDecoders.DecodeBcd(iccidRaw, 0, iccidRaw.Length).TrimEnd('F');
-                Console.WriteLine($"[+] ICCID Serijski broj : {iccid}");
+                result.Iccid = GsmDecoders.DecodeBcd(iccidRaw, 0, iccidRaw.Length).TrimEnd('F');
             }
-        }
 
-        public void ReadGsmDirectory()
-        {
-            Console.WriteLine("\n--- [7F20] DF_GSM SISTEMSKI REGISTRI ---");
+            // 2. [7F20] DF_GSM
             SelectFile(0x3F, 0x00);
             byte[] selGsm = SelectFile(0x7F, 0x20);
-            if (selGsm.Length < 2 || selGsm[0] != 0x9F)
+            if (selGsm.Length >= 2 && selGsm[0] == 0x9F)
             {
-                Console.WriteLine("[-] DF_GSM (7F20) nije dostupan na ovoj kartici.");
-                return;
+                byte[] spn = ReadTransparentEf(0x6F, 0x46);
+                if (spn != null && spn.Length > 1)
+                    result.OperatorName = Encoding.ASCII.GetString(spn, 1, spn.Length - 1).Replace("\xFF", "").Replace("?", "").Trim();
+
+                byte[] imsiRaw = ReadTransparentEf(0x6F, 0x07);
+                if (imsiRaw != null && imsiRaw.Length >= 9)
+                    result.Imsi = GsmDecoders.DecodeBcd(imsiRaw, 1, 8).Substring(1);
+
+                byte[] loci = ReadTransparentEf(0x6F, 0x7E);
+                if (loci != null && loci.Length >= 11)
+                {
+                    string mcc = $"{loci[4] & 0x0F}{loci[4] >> 4}{loci[5] & 0x0F}";
+                    string mnc = $"{loci[6] & 0x0F}{loci[6] >> 4}";
+                    int lac = (loci[7] << 8) | loci[8];
+                    result.LocationInfo = $"MCC={mcc}, MNC={mnc}, LAC={lac} (0x{lac:X4})";
+                }
+
+                byte[] kc = ReadTransparentEf(0x6F, 0x20);
+                if (kc != null) result.KcKey = BitConverter.ToString(kc);
+
+                byte[] kcGprs = ReadTransparentEf(0x6F, 0x52);
+                if (kcGprs != null) result.KcGprsKey = BitConverter.ToString(kcGprs);
+
+                result.ForbiddenNetworks = ParsePlmnList(ReadTransparentEf(0x6F, 0x7B), 3);
+                result.PreferredNetworks = ParsePlmnList(ReadTransparentEf(0x6F, 0x30), 3);
             }
 
-            byte[] spn = ReadTransparentEf(0x6F, 0x46);
-            if (spn != null && spn.Length > 1)
-            {
-                string operatorName = Encoding.ASCII.GetString(spn, 1, spn.Length - 1).Replace("\xFF", "").Replace("?", "").Trim();
-                Console.WriteLine($"[+] Operater (SPN)      : {operatorName}");
-            }
-
-            byte[] imsiRaw = ReadTransparentEf(0x6F, 0x07);
-            if (imsiRaw != null && imsiRaw.Length >= 9)
-            {
-                string imsi = GsmDecoders.DecodeBcd(imsiRaw, 1, 8).Substring(1);
-                Console.WriteLine($"[+] IMSI Pretplatnika   : {imsi}");
-            }
-            else
-            {
-                Console.WriteLine("[-] IMSI (6F07)         : Zasticen PIN1 kodom ili nedostupan");
-            }
-
-            byte[] loci = ReadTransparentEf(0x6F, 0x7E);
-            if (loci != null && loci.Length >= 11)
-            {
-                string mcc = $"{loci[4] & 0x0F}{loci[4] >> 4}{loci[5] & 0x0F}";
-                string mnc = $"{loci[6] & 0x0F}{loci[6] >> 4}";
-                int lac = (loci[7] << 8) | loci[8];
-                Console.WriteLine($"[+] Lokacija (LOCI)     : MCC={mcc}, MNC={mnc}, LAC={lac} (0x{lac:X4}), Status=0x{loci[10]:X2}");
-            }
-
-            byte[] kc = ReadTransparentEf(0x6F, 0x20);
-            if (kc != null) Console.WriteLine($"[+] GSM Kljuci (Kc)     : {BitConverter.ToString(kc)}");
-
-            byte[] kcGprs = ReadTransparentEf(0x6F, 0x52);
-            if (kcGprs != null) Console.WriteLine($"[+] GPRS Kljuci (KcGPRS): {BitConverter.ToString(kcGprs)}");
-
-            PrintPlmnList("Zabranjene mreze (FPLMN)", ReadTransparentEf(0x6F, 0x7B), 3);
-            PrintPlmnList("Preferirane mreze (PLMN)", ReadTransparentEf(0x6F, 0x30), 3);
-        }
-
-        public void ReadTelecomDirectory()
-        {
-            Console.WriteLine("\n--- [7F10] DF_TELECOM (IMENIK, POZIVI, SMS) ---");
+            // 3. [7F10] DF_TELECOM
             SelectFile(0x3F, 0x00);
             byte[] selTel = SelectFile(0x7F, 0x10);
-            if (selTel.Length < 2 || selTel[0] != 0x9F) return;
+            if (selTel.Length >= 2 && selTel[0] == 0x9F)
+            {
+                ReadPhonebook(result);
+                ReadLastDialed(result);
+                ReadSmsMessages(result);
+            }
 
-            ReadPhonebook();
-            ReadLastDialedNumbers();
-            ReadSmsMessages();
+            // 4. Uparivanje brojeva iz SMS poruka sa učitanim imenikom
+            var contactLookup = new Dictionary<string, string>();
+            foreach (var c in result.Contacts)
+            {
+                string norm = GsmDecoders.NormalizePhoneNumber(c.Number);
+                if (!string.IsNullOrEmpty(norm) && !contactLookup.ContainsKey(norm))
+                {
+                    contactLookup[norm] = c.Name;
+                }
+            }
+
+            foreach (var msg in result.Messages)
+            {
+                string normSender = GsmDecoders.NormalizePhoneNumber(msg.SenderNumber);
+                if (!string.IsNullOrEmpty(normSender) && contactLookup.TryGetValue(normSender, out string foundName))
+                {
+                    msg.ContactName = foundName;
+                }
+            }
+
+            // Sortiranje poruka hronološki
+            result.Messages = result.Messages.OrderBy(m => m.Timestamp).ToList();
+            return result;
         }
 
-        private void ReadPhonebook()
+        private void ReadPhonebook(SimDumpResult result)
         {
             byte[] selAdn = SelectFile(0x6F, 0x3A);
             if (selAdn.Length < 2 || selAdn[0] != 0x9F) return;
@@ -96,7 +103,6 @@ namespace SimCardReader
             int totalRecs = ((meta[2] << 8) | meta[3]) / recLen;
             int nameLen = recLen - 14;
 
-            Console.WriteLine($"\n[+] Kontakti (EF_ADN - ukupno slotova: {totalRecs}):");
             for (int r = 1; r <= totalRecs; r++)
             {
                 byte[] rec = _card.SendApdu(0xA0, 0xB2, (byte)r, 0x04, recLen);
@@ -106,12 +112,12 @@ namespace SimCardReader
                     byte numBytes = rec[nameLen];
                     string num = (numBytes > 1 && numBytes <= 11) ? GsmDecoders.DecodeBcd(rec, nameLen + 2, numBytes - 1) : "";
                     if (rec[nameLen + 1] == 0x91 && !string.IsNullOrEmpty(num)) num = "+" + num;
-                    Console.WriteLine($"    #{r:D3}: {name} -> {num}");
+                    result.Contacts.Add((name, num));
                 }
             }
         }
 
-        private void ReadLastDialedNumbers()
+        private void ReadLastDialed(SimDumpResult result)
         {
             byte[] selLnd = SelectFile(0x6F, 0x44);
             if (selLnd.Length < 2 || selLnd[0] != 0x9F) return;
@@ -121,7 +127,6 @@ namespace SimCardReader
             int total = ((meta[2] << 8) | meta[3]) / recLen;
             int nameLen = recLen - 14;
 
-            Console.WriteLine($"\n[+] Poslednji odlazni pozivi (EF_LND - slotova: {total}):");
             for (int r = 1; r <= total; r++)
             {
                 byte[] rec = _card.SendApdu(0xA0, 0xB2, (byte)r, 0x04, recLen);
@@ -130,12 +135,12 @@ namespace SimCardReader
                     byte numBytes = rec[nameLen];
                     string num = GsmDecoders.DecodeBcd(rec, nameLen + 2, numBytes - 1);
                     if (rec[nameLen + 1] == 0x91) num = "+" + num;
-                    Console.WriteLine($"    Poziv #{r}: {num}");
+                    result.LastDialed.Add(num);
                 }
             }
         }
 
-        private void ReadSmsMessages()
+        private void ReadSmsMessages(SimDumpResult result)
         {
             byte[] selSms = SelectFile(0x6F, 0x3C);
             if (selSms.Length < 2 || selSms[0] != 0x9F) return;
@@ -144,13 +149,13 @@ namespace SimCardReader
             byte recLen = meta[14];
             int totalSms = ((meta[2] << 8) | meta[3]) / recLen;
 
-            Console.WriteLine($"\n[+] SMS Poruke (EF_SMS - ukupno slotova: {totalSms}):");
             for (int r = 1; r <= totalSms; r++)
             {
                 byte[] rec = _card.SendApdu(0xA0, 0xB2, (byte)r, 0x04, recLen);
                 if (rec.Length >= recLen + 2 && rec[recLen] == 0x90 && rec[0] != 0x00)
                 {
-                    GsmDecoders.PrintDecodedSmsPdu(r, rec, recLen);
+                    var sms = GsmDecoders.ParseSmsPdu(r, rec, recLen);
+                    if (sms != null) result.Messages.Add(sms);
                 }
             }
         }
@@ -171,17 +176,17 @@ namespace SimCardReader
             byte[] data = _card.SendApdu(0xA0, 0xB0, 0x00, 0x00, (byte)size);
             if (data.Length >= size + 2 && data[size] == 0x90)
             {
-                byte[] result = new byte[size];
-                Array.Copy(data, result, size);
-                return result;
+                byte[] res = new byte[size];
+                Array.Copy(data, res, size);
+                return res;
             }
             return null;
         }
 
-        private static void PrintPlmnList(string label, byte[] data, int step)
+        private static List<string> ParsePlmnList(byte[] data, int step)
         {
-            if (data == null) return;
             var list = new List<string>();
+            if (data == null) return list;
             for (int i = 0; i + 2 < data.Length; i += step)
             {
                 if (data[i] == 0xFF && data[i + 1] == 0xFF && data[i + 2] == 0xFF) continue;
@@ -190,7 +195,7 @@ namespace SimCardReader
                 string mnc = $"{data[i + 2] & 0x0F}{data[i + 2] >> 4}{(mnc3 == 0x0F ? "" : mnc3.ToString())}";
                 list.Add($"{mcc}-{mnc}");
             }
-            Console.WriteLine($"[+] {label,-25}: {(list.Count > 0 ? string.Join(", ", list) : "Prazno")}");
+            return list;
         }
     }
 }
