@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
 
 namespace SimCardReader
@@ -12,11 +11,11 @@ namespace SimCardReader
         public string LocationInfo { get; set; } = "Nedostupno";
         public string KcKey { get; set; } = "Nedostupno";
         public string KcGprsKey { get; set; } = "Nedostupno";
-        public List<string> ForbiddenNetworks { get; set; } = new();
-        public List<string> PreferredNetworks { get; set; } = new();
-        public List<(string Name, string Number)> Contacts { get; set; } = new();
-        public List<string> LastDialed { get; set; } = new();
-        public List<SmsMessage> Messages { get; set; } = new();
+        public System.Collections.Generic.List<string> ForbiddenNetworks { get; set; } = new();
+        public System.Collections.Generic.List<string> PreferredNetworks { get; set; } = new();
+        public System.Collections.Generic.List<(string Name, string Number)> Contacts { get; set; } = new();
+        public System.Collections.Generic.List<string> LastDialed { get; set; } = new();
+        public System.Collections.Generic.List<SmsMessage> Messages { get; set; } = new();
     }
 
     public class SmsMessage
@@ -28,11 +27,11 @@ namespace SimCardReader
         public string ContactName { get; set; }
         public string Text { get; set; } = "";
         public bool IsUnread { get; set; }
+        public bool IsOutgoing { get; set; } // Novo: da li je poslata poruka
     }
 
     public static class GsmDecoders
     {
-        // Normalizuje broj telefona (npr. "+38164123456" i "064123456" -> "64123456") radi uparivanja
         public static string NormalizePhoneNumber(string phone)
         {
             if (string.IsNullOrWhiteSpace(phone)) return "";
@@ -127,46 +126,92 @@ namespace SimCardReader
                 int mti = pduType & 0x03;
                 bool hasUdh = (pduType & 0x40) != 0;
 
-                if (mti != 0) return null;
-
-                int senderLen = rec[pos++];
-                byte senderType = rec[pos++];
-                int senderBytes = (senderLen + 1) / 2;
-
-                string sender = ((senderType & 0x70) == 0x50)
-                    ? DecodeGsm7Bit(rec, pos, (senderLen * 4) / 7, 0)
-                    : ((senderType == 0x91 ? "+" : "") + SwapDigits(rec, pos, senderBytes));
-                pos += senderBytes;
-
-                byte pid = rec[pos++];
-                byte dcs = rec[pos++];
-
-                string ts = SwapDigits(rec, pos, 6);
-                string dateStr = $"20{ts.Substring(0, 2)}-{ts.Substring(2, 2)}-{ts.Substring(4, 2)} {ts.Substring(6, 2)}:{ts.Substring(8, 2)}:{ts.Substring(10, 2)}";
-                DateTime.TryParse(dateStr, out DateTime parsedDate);
-                pos += 7;
-
-                int udl = rec[pos++];
-                int skipSeptets = 0;
-                if (hasUdh && pos < recLen)
+                if (mti == 0) // SMS-DELIVER (Primljena poruka)
                 {
-                    int udhl = rec[pos];
-                    skipSeptets = ((udhl + 1) * 8 + 6) / 7;
+                    int senderLen = rec[pos++];
+                    byte senderType = rec[pos++];
+                    int senderBytes = (senderLen + 1) / 2;
+
+                    string sender = ((senderType & 0x70) == 0x50)
+                        ? DecodeGsm7Bit(rec, pos, (senderLen * 4) / 7, 0)
+                        : ((senderType == 0x91 ? "+" : "") + SwapDigits(rec, pos, senderBytes));
+                    pos += senderBytes;
+
+                    byte pid = rec[pos++];
+                    byte dcs = rec[pos++];
+
+                    string ts = SwapDigits(rec, pos, 6);
+                    string dateStr = $"20{ts.Substring(0, 2)}-{ts.Substring(2, 2)}-{ts.Substring(4, 2)} {ts.Substring(6, 2)}:{ts.Substring(8, 2)}:{ts.Substring(10, 2)}";
+                    DateTime.TryParse(dateStr, out DateTime parsedDate);
+                    pos += 7;
+
+                    int udl = rec[pos++];
+                    int skipSeptets = 0;
+                    if (hasUdh && pos < recLen)
+                    {
+                        int udhl = rec[pos];
+                        skipSeptets = ((udhl + 1) * 8 + 6) / 7;
+                    }
+
+                    string text = (dcs == 0x08)
+                        ? Encoding.BigEndianUnicode.GetString(rec, pos + (hasUdh ? rec[pos] + 1 : 0), Math.Min(udl - (hasUdh ? rec[pos] + 1 : 0), recLen - pos))
+                        : DecodeGsm7Bit(rec, pos, udl, skipSeptets);
+
+                    return new SmsMessage
+                    {
+                        Slot = slot,
+                        Timestamp = parsedDate,
+                        TimestampText = dateStr,
+                        SenderNumber = sender,
+                        Text = text,
+                        IsUnread = (statusByte == 0x03),
+                        IsOutgoing = false
+                    };
                 }
-
-                string text = (dcs == 0x08)
-                    ? Encoding.BigEndianUnicode.GetString(rec, pos + (hasUdh ? rec[pos] + 1 : 0), Math.Min(udl - (hasUdh ? rec[pos] + 1 : 0), recLen - pos))
-                    : DecodeGsm7Bit(rec, pos, udl, skipSeptets);
-
-                return new SmsMessage
+                else if (mti == 1) // SMS-SUBMIT (Poslata poruka)
                 {
-                    Slot = slot,
-                    Timestamp = parsedDate,
-                    TimestampText = dateStr,
-                    SenderNumber = sender,
-                    Text = text,
-                    IsUnread = (statusByte == 0x03)
-                };
+                    byte mr = rec[pos++]; // Message Reference
+                    int destLen = rec[pos++];
+                    byte destType = rec[pos++];
+                    int destBytes = (destLen + 1) / 2;
+
+                    string recipient = ((destType & 0x70) == 0x50)
+                        ? DecodeGsm7Bit(rec, pos, (destLen * 4) / 7, 0)
+                        : ((destType == 0x91 ? "+" : "") + SwapDigits(rec, pos, destBytes));
+                    pos += destBytes;
+
+                    byte pid = rec[pos++];
+                    byte dcs = rec[pos++];
+
+                    // Validity Period Format (bitovi 4 i 3 u pduType)
+                    int vpf = (pduType >> 3) & 0x03;
+                    if (vpf == 2) pos += 1;      // Relativni VP (1 bajt)
+                    else if (vpf == 3) pos += 7; // Apsolutni VP (7 bajtova)
+
+                    int udl = rec[pos++];
+                    int skipSeptets = 0;
+                    if (hasUdh && pos < recLen)
+                    {
+                        int udhl = rec[pos];
+                        skipSeptets = ((udhl + 1) * 8 + 6) / 7;
+                    }
+
+                    string text = (dcs == 0x08)
+                        ? Encoding.BigEndianUnicode.GetString(rec, pos + (hasUdh ? rec[pos] + 1 : 0), Math.Min(udl - (hasUdh ? rec[pos] + 1 : 0), recLen - pos))
+                        : DecodeGsm7Bit(rec, pos, udl, skipSeptets);
+
+                    return new SmsMessage
+                    {
+                        Slot = slot,
+                        Timestamp = DateTime.MaxValue, // Poslate nemaju mrežni timestamp u PDU
+                        TimestampText = "Poslata poruka (bez mrežnog vremena)",
+                        SenderNumber = recipient,
+                        Text = text,
+                        IsUnread = false,
+                        IsOutgoing = true
+                    };
+                }
+                return null;
             }
             catch
             {

@@ -207,7 +207,7 @@ namespace SimCardReader
             _treeData.EndUpdate();
         }
 
-        private void RenderChat(SimDumpResult data)
+                private void RenderChat(SimDumpResult data)
         {
             _chatPanel.SuspendLayout();
             _chatPanel.Controls.Clear();
@@ -225,7 +225,8 @@ namespace SimCardReader
                 return;
             }
 
-            int availableWidth = Math.Max(350, _chatPanel.ClientSize.Width - 40);
+            int totalWidth = Math.Max(400, _chatPanel.ClientSize.Width - 35);
+            int bubbleWidth = (int)(totalWidth * 0.78); // Oblačić zauzima 78% širine radi modernog chat efekta
             int currentY = 15;
 
             var headerFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
@@ -233,23 +234,26 @@ namespace SimCardReader
 
             foreach (var msg in data.Messages)
             {
-                string senderTitle = !string.IsNullOrEmpty(msg.ContactName)
-                    ? $"👤 {msg.ContactName} ({msg.SenderNumber})"
-                    : $"📱 {msg.SenderNumber}";
+                string contactDisplay = !string.IsNullOrEmpty(msg.ContactName)
+                    ? $"{msg.ContactName} ({msg.SenderNumber})"
+                    : msg.SenderNumber;
 
-                string headerText = $"{senderTitle}   •   🕒 {msg.TimestampText}{(msg.IsUnread ? "  [NEPROČITANO]" : "")}";
+                string headerText = msg.IsOutgoing
+                    ? $"📤 Poslato za: {contactDisplay}   •   {msg.TimestampText}"
+                    : $"👤 {contactDisplay}   •   🕒 {msg.TimestampText}{(msg.IsUnread ? "  [NEPROČITANO]" : "")}";
 
-                int innerWidth = availableWidth - 24;
+                int innerWidth = bubbleWidth - 24;
                 Size headerSize = TextRenderer.MeasureText(headerText, headerFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
                 Size bodySize = TextRenderer.MeasureText(msg.Text, bodyFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
 
                 int bubbleHeight = headerSize.Height + bodySize.Height + 28;
+                int xPos = msg.IsOutgoing ? (totalWidth - bubbleWidth + 15) : 15;
 
                 var bubble = new Panel
                 {
-                    Location = new Point(15, currentY),
-                    Size = new Size(availableWidth, bubbleHeight),
-                    BackColor = Color.FromArgb(37, 42, 52)
+                    Location = new Point(xPos, currentY),
+                    Size = new Size(bubbleWidth, bubbleHeight),
+                    BackColor = msg.IsOutgoing ? Color.FromArgb(24, 78, 119) : Color.FromArgb(37, 42, 52)
                 };
 
                 var lblHeader = new Label
@@ -257,7 +261,9 @@ namespace SimCardReader
                     Text = headerText,
                     Location = new Point(12, 10),
                     Size = new Size(innerWidth, headerSize.Height + 4),
-                    ForeColor = !string.IsNullOrEmpty(msg.ContactName) ? Color.FromArgb(86, 182, 194) : Color.FromArgb(229, 192, 123),
+                    ForeColor = msg.IsOutgoing
+                        ? Color.FromArgb(144, 224, 239)
+                        : (!string.IsNullOrEmpty(msg.ContactName) ? Color.FromArgb(86, 182, 194) : Color.FromArgb(229, 192, 123)),
                     Font = headerFont
                 };
 
@@ -268,15 +274,18 @@ namespace SimCardReader
                     Size = new Size(innerWidth, bodySize.Height + 6),
                     ForeColor = Color.White,
                     Font = bodyFont
-                    };
+                };
+
                 bubble.Controls.Add(lblHeader);
                 bubble.Controls.Add(lblBody);
                 _chatPanel.Controls.Add(bubble);
+
                 currentY += bubbleHeight + 12;
-                }
-// Donja margina za skrol
+            }
+
             _chatPanel.Controls.Add(new Panel { Location = new Point(0, currentY), Size = new Size(10, 10) });
             _chatPanel.ResumeLayout();
-            }
         }
+
+    }
 }
