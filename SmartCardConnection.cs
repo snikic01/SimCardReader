@@ -93,6 +93,20 @@ namespace SimCardReader
             return -1;
         }
 
+                public string ScanPinSlots()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int r = 0; r <= 0xFF; r++)
+            {
+                byte[] res = SendApdu(0x00, 0x20, 0x00, (byte)r, 0x00);
+                if (res.Length >= 2 && res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+                {
+                    sb.AppendLine($"Slot 0x{r:X2} -> Preostalo pokušaja: {res[1] & 0x0F}");
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : "Nije pronađen nijedan aktivan PIN slot.";
+        }
+
         public bool VerifyPin(string pin, out int remainingAttempts, out string? error)
         {
             remainingAttempts = -1;
