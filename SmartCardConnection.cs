@@ -40,21 +40,21 @@ namespace SimCardReader
 
             if (SCardEstablishContext(SCARD_SCOPE_SYSTEM, IntPtr.Zero, IntPtr.Zero, out _context) != 0)
             {
-                error = "Neuspesno uspostavljanje PC/SC konteksta.";
+                error = "Neuspešno uspostavljanje PC/SC konteksta.";
                 return false;
             }
 
             readerName = FindFirstReader();
             if (string.IsNullOrEmpty(readerName))
             {
-                error = "Nije pronadjen nijedan povezan SmartCard citac.";
+                error = "Nije pronađen nijedan povezan SmartCard čitač.";
                 return false;
             }
 
             int res = SCardConnect(_context, readerName, SCARD_SHARE_SHARED, SCARD_PROTOCOL_T0 | SCARD_PROTOCOL_T1, out _card, out uint activeProto);
             if (res != 0)
             {
-                error = $"Greska pri povezivanju sa karticom (Kod: 0x{res:X8}). Proverite da li je kartica ubacena.";
+                error = $"Greška pri povezivanju sa karticom (0x{res:X8}). Proverite da li je kartica ubačena.";
                 return false;
             }
 
@@ -92,21 +92,9 @@ namespace SimCardReader
 
         public void Dispose()
         {
-            if (_pci != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(_pci);
-                _pci = IntPtr.Zero;
-            }
-            if (_card != IntPtr.Zero)
-            {
-                SCardDisconnect(_card, SCARD_LEAVE_CARD);
-                _card = IntPtr.Zero;
-            }
-            if (_context != IntPtr.Zero)
-            {
-                SCardReleaseContext(_context);
-                _context = IntPtr.Zero;
-            }
+            if (_pci != IntPtr.Zero) { Marshal.FreeHGlobal(_pci); _pci = IntPtr.Zero; }
+            if (_card != IntPtr.Zero) { SCardDisconnect(_card, SCARD_LEAVE_CARD); _card = IntPtr.Zero; }
+            if (_context != IntPtr.Zero) { SCardReleaseContext(_context); _context = IntPtr.Zero; }
         }
     }
 }
