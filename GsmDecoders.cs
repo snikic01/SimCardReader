@@ -1,10 +1,52 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace SimCardReader
 {
+    public class SimDumpResult
+    {
+        public string Iccid { get; set; } = "Nepoznato";
+        public string OperatorName { get; set; } = "Nepoznato";
+        public string Imsi { get; set; } = "Zaštićeno PIN-om";
+        public string LocationInfo { get; set; } = "Nedostupno";
+        public string KcKey { get; set; } = "Nedostupno";
+        public string KcGprsKey { get; set; } = "Nedostupno";
+        public List<string> ForbiddenNetworks { get; set; } = new();
+        public List<string> PreferredNetworks { get; set; } = new();
+        public List<(string Name, string Number)> Contacts { get; set; } = new();
+        public List<string> LastDialed { get; set; } = new();
+        public List<SmsMessage> Messages { get; set; } = new();
+    }
+
+    public class SmsMessage
+    {
+        public int Slot { get; set; }
+        public DateTime Timestamp { get; set; }
+        public string TimestampText { get; set; } = "";
+        public string SenderNumber { get; set; } = "";
+        public string ContactName { get; set; }
+        public string Text { get; set; } = "";
+        public bool IsUnread { get; set; }
+    }
+
     public static class GsmDecoders
     {
+        // Normalizuje broj telefona (npr. "+38164123456" i "064123456" -> "64123456") radi uparivanja
+        public static string NormalizePhoneNumber(string phone)
+        {
+            if (string.IsNullOrWhiteSpace(phone)) return "";
+            var digits = new StringBuilder();
+            foreach (char c in phone)
+            {
+                if (char.IsDigit(c)) digits.Append(c);
+            }
+            string s = digits.ToString();
+            if (s.StartsWith("381")) s = s.Substring(3);
+            else if (s.StartsWith("0")) s = s.Substring(1);
+            return s;
+        }
+
         public static string DecodeBcd(byte[] data, int offset, int count)
         {
             var sb = new StringBuilder();
@@ -72,10 +114,11 @@ namespace SimCardReader
             return '.';
         }
 
-        public static void PrintDecodedSmsPdu(int slot, byte[] rec, int recLen)
+        public static SmsMessage ParseSmsPdu(int slot, byte[] rec, int recLen)
         {
             try
             {
+                int statusByte = rec[0];
                 int pos = 1;
                 int smscLen = rec[pos++];
                 pos += smscLen;
@@ -84,7 +127,7 @@ namespace SimCardReader
                 int mti = pduType & 0x03;
                 bool hasUdh = (pduType & 0x40) != 0;
 
-                if (mti != 0) return;
+                if (mti != 0) return null;
 
                 int senderLen = rec[pos++];
                 byte senderType = rec[pos++];
@@ -100,6 +143,7 @@ namespace SimCardReader
 
                 string ts = SwapDigits(rec, pos, 6);
                 string dateStr = $"20{ts.Substring(0, 2)}-{ts.Substring(2, 2)}-{ts.Substring(4, 2)} {ts.Substring(6, 2)}:{ts.Substring(8, 2)}:{ts.Substring(10, 2)}";
+                DateTime.TryParse(dateStr, out DateTime parsedDate);
                 pos += 7;
 
                 int udl = rec[pos++];
@@ -114,13 +158,19 @@ namespace SimCardReader
                     ? Encoding.BigEndianUnicode.GetString(rec, pos + (hasUdh ? rec[pos] + 1 : 0), Math.Min(udl - (hasUdh ? rec[pos] + 1 : 0), recLen - pos))
                     : DecodeGsm7Bit(rec, pos, udl, skipSeptets);
 
-                Console.WriteLine("    ----------------------------------------------");
-                Console.WriteLine($"    Slot #{slot:D2} [{dateStr}] Od: {sender}");
-                Console.WriteLine($"    Tekst: {text}");
+                return new SmsMessage
+                {
+                    Slot = slot,
+                    Timestamp = parsedDate,
+                    TimestampText = dateStr,
+                    SenderNumber = sender,
+                    Text = text,
+                    IsUnread = (statusByte == 0x03)
+                };
             }
             catch
             {
-                Console.WriteLine($"    Slot #{slot:D2}: [Neuspelo parsiranje PDU zapisa]");
+                return null;
             }
         }
     }
