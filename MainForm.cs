@@ -9,7 +9,9 @@ namespace SimCardReader
         private Button _btnRead;
         private Label _lblStatus;
         private TreeView _treeData;
-        private FlowLayoutPanel _chatPanel;
+        private Panel _chatPanel;
+        private SplitContainer _splitContainer;
+        private SimDumpResult _lastData;
 
         public MainForm()
         {
@@ -19,13 +21,12 @@ namespace SimCardReader
         private void InitializeUi()
         {
             Text = "SIM Card Forensics & APDU Explorer";
-            Size = new Size(1150, 720);
+            Size = new Size(1200, 750);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(24, 26, 31);
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 10f);
 
-            // Gornji panel sa dugmetom
             var topPanel = new Panel
             {
                 Dock = DockStyle.Top,
@@ -37,7 +38,7 @@ namespace SimCardReader
             _btnRead = new Button
             {
                 Text = "⚡ Učitaj podatke sa SIM kartice",
-                Width = 250,
+                Width = 260,
                 Height = 38,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(0, 122, 204),
@@ -52,27 +53,26 @@ namespace SimCardReader
             {
                 Text = "Spremno. Povežite USB čitač i kliknite na dugme.",
                 AutoSize = true,
-                Location = new Point(285, 19),
+                Location = new Point(295, 19),
                 ForeColor = Color.LightGray
             };
 
             topPanel.Controls.Add(_btnRead);
             topPanel.Controls.Add(_lblStatus);
 
-            // Podela ekrana na levo stablo i desni chat
-            var splitContainer = new SplitContainer
+            _splitContainer = new SplitContainer
             {
                 Dock = DockStyle.Fill,
-                SplitterDistance = 420,
+                FixedPanel = FixedPanel.Panel1,
+                SplitterWidth = 6,
                 BackColor = Color.FromArgb(45, 48, 56)
             };
 
-            // Levo: Stablo fajl sistema SIM kartice
             var leftHeader = new Label
             {
                 Text = "  📂 ISO 7816-4 Stablo strukture kartice",
                 Dock = DockStyle.Top,
-                Height = 34,
+                Height = 36,
                 TextAlign = ContentAlignment.MiddleLeft,
                 BackColor = Color.FromArgb(38, 41, 49),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
@@ -89,35 +89,39 @@ namespace SimCardReader
                 ShowPlusMinus = true
             };
 
-            splitContainer.Panel1.Controls.Add(_treeData);
-            splitContainer.Panel1.Controls.Add(leftHeader);
+            _splitContainer.Panel1.Controls.Add(_treeData);
+            _splitContainer.Panel1.Controls.Add(leftHeader);
 
-            // Desno: Moderni Chat prikaz poruka
             var rightHeader = new Label
             {
                 Text = "  💬 SMS Poruke (Uparivanje sa imenikom)",
                 Dock = DockStyle.Top,
-                Height = 34,
+                Height = 36,
                 TextAlign = ContentAlignment.MiddleLeft,
                 BackColor = Color.FromArgb(38, 41, 49),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
             };
 
-            _chatPanel = new FlowLayoutPanel
+            // Običan Panel sa AutoScroll umesto FlowLayoutPanel-a (rešava sužavanje širine)
+            _chatPanel = new Panel
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                BackColor = Color.FromArgb(20, 22, 27),
-                Padding = new Padding(15)
+                BackColor = Color.FromArgb(20, 22, 27)
             };
 
-            splitContainer.Panel2.Controls.Add(_chatPanel);
-            splitContainer.Panel2.Controls.Add(rightHeader);
+            _chatPanel.SizeChanged += (s, e) =>
+            {
+                if (_lastData != null) RenderChat(_lastData);
+            };
 
-            Controls.Add(splitContainer);
+            _splitContainer.Panel2.Controls.Add(_chatPanel);
+            _splitContainer.Panel2.Controls.Add(rightHeader);
+
+            Controls.Add(_splitContainer);
             Controls.Add(topPanel);
+
+            Load += (s, e) => { _splitContainer.SplitterDistance = 400; };
         }
 
         private void BtnRead_Click(object sender, EventArgs e)
@@ -137,12 +141,12 @@ namespace SimCardReader
                 }
 
                 var fs = new Iso7816FileSystem(card);
-                SimDumpResult data = fs.ReadFullCardData();
+                _lastData = fs.ReadFullCardData();
 
-                PopulateTree(data);
-                PopulateChat(data);
+                PopulateTree(_lastData);
+                RenderChat(_lastData);
 
-                _lblStatus.Text = $"Povezano: {readerName} | Učitano kontakata: {data.Contacts.Count} | Poruka: {data.Messages.Count}";
+                _lblStatus.Text = $"Povezano: {readerName} | Učitano kontakata: {_lastData.Contacts.Count} | Poruka: {_lastData.Messages.Count}";
             }
             catch (Exception ex)
             {
@@ -160,12 +164,10 @@ namespace SimCardReader
             _treeData.BeginUpdate();
             _treeData.Nodes.Clear();
 
-            // 3F00 Master File
             var mfNode = new TreeNode("📁 [3F00] Master File (MF)");
             mfNode.Nodes.Add($"🔑 [2FE2] ICCID: {data.Iccid}");
             _treeData.Nodes.Add(mfNode);
 
-            // 7F20 DF_GSM
             var gsmNode = new TreeNode("📁 [7F20] DF_GSM (Mrežni registri)");
             gsmNode.Nodes.Add($"📡 [6F46] Operater (SPN): {data.OperatorName}");
             gsmNode.Nodes.Add($"🆔 [6F07] IMSI: {data.Imsi}");
@@ -182,7 +184,6 @@ namespace SimCardReader
             gsmNode.Nodes.Add(plmnNode);
             _treeData.Nodes.Add(gsmNode);
 
-            // 7F10 DF_TELECOM
             var telNode = new TreeNode("📁 [7F10] DF_TELECOM (Korisnički podaci)");
 
             var contactsNode = new TreeNode($"📒 [6F3A] Imenik - EF_ADN ({data.Contacts.Count})");
@@ -200,11 +201,13 @@ namespace SimCardReader
             telNode.Nodes.Add(callsNode);
 
             _treeData.Nodes.Add(telNode);
-            _treeData.ExpandAll();
+            mfNode.Expand();
+            gsmNode.Expand();
+            telNode.Expand();
             _treeData.EndUpdate();
         }
 
-        private void PopulateChat(SimDumpResult data)
+        private void RenderChat(SimDumpResult data)
         {
             _chatPanel.SuspendLayout();
             _chatPanel.Controls.Clear();
@@ -216,55 +219,64 @@ namespace SimCardReader
                     Text = "Nema sačuvanih SMS poruka na ovoj kartici.",
                     AutoSize = true,
                     ForeColor = Color.Gray,
-                    Padding = new Padding(10)
+                    Location = new Point(15, 15)
                 });
                 _chatPanel.ResumeLayout();
                 return;
             }
 
+            int availableWidth = Math.Max(350, _chatPanel.ClientSize.Width - 40);
+            int currentY = 15;
+
+            var headerFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            var bodyFont = new Font("Segoe UI", 10f);
+
             foreach (var msg in data.Messages)
             {
-                // Kartica poruke (Chat Bubble)
-                var bubble = new Panel
-                {
-                    Width = _chatPanel.ClientSize.Width - 55,
-                    AutoSize = true,
-                    BackColor = Color.FromArgb(37, 42, 52),
-                    Padding = new Padding(12),
-                    Margin = new Padding(0, 0, 0, 12)
-                };
-
-                // Zaglavlje: Ime kontakta (ako postoji u imeniku) + broj i Timestamp
                 string senderTitle = !string.IsNullOrEmpty(msg.ContactName)
                     ? $"👤 {msg.ContactName} ({msg.SenderNumber})"
                     : $"📱 {msg.SenderNumber}";
 
+                string headerText = $"{senderTitle}   •   🕒 {msg.TimestampText}{(msg.IsUnread ? "  [NEPROČITANO]" : "")}";
+
+                int innerWidth = availableWidth - 24;
+                Size headerSize = TextRenderer.MeasureText(headerText, headerFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
+                Size bodySize = TextRenderer.MeasureText(msg.Text, bodyFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
+
+                int bubbleHeight = headerSize.Height + bodySize.Height + 28;
+
+                var bubble = new Panel
+                {
+                    Location = new Point(15, currentY),
+                    Size = new Size(availableWidth, bubbleHeight),
+                    BackColor = Color.FromArgb(37, 42, 52)
+                };
+
                 var lblHeader = new Label
                 {
-                    Text = $"{senderTitle}   •   🕒 {msg.TimestampText}{(msg.IsUnread ? "  [NEPROČITANO]" : "")}",
-                    AutoSize = true,
-                    Dock = DockStyle.Top,
+                    Text = headerText,
+                    Location = new Point(12, 10),
+                    Size = new Size(innerWidth, headerSize.Height + 4),
                     ForeColor = !string.IsNullOrEmpty(msg.ContactName) ? Color.FromArgb(86, 182, 194) : Color.FromArgb(229, 192, 123),
-                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                    Padding = new Padding(0, 0, 0, 6)
+                    Font = headerFont
                 };
 
                 var lblBody = new Label
                 {
                     Text = msg.Text,
-                    AutoSize = true,
-                    MaximumSize = new Size(bubble.Width - 24, 0),
-                    Dock = DockStyle.Top,
+                    Location = new Point(12, 10 + headerSize.Height + 6),
+                    Size = new Size(innerWidth, bodySize.Height + 6),
                     ForeColor = Color.White,
-                    Font = new Font("Segoe UI", 10f)
-                };
-
-                bubble.Controls.Add(lblBody);
+                    Font = bodyFont
+                    };
                 bubble.Controls.Add(lblHeader);
+                bubble.Controls.Add(lblBody);
                 _chatPanel.Controls.Add(bubble);
-            }
-
+                currentY += bubbleHeight + 12;
+                }
+// Donja margina za skrol
+            _chatPanel.Controls.Add(new Panel { Location = new Point(0, currentY), Size = new Size(10, 10) });
             _chatPanel.ResumeLayout();
+            }
         }
-    }
 }
