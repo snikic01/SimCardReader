@@ -1,0 +1,12 @@
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+.vs/
+.vscode/
+*.user
+*.ps1
+*.txt
+*.log
+*.dump
