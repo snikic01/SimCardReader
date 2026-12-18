@@ -16,18 +16,19 @@ namespace SimCardReader
 
         private void DetectCardProtocol()
         {
-            // Pokušaj selektovanja moderne 4G/5G USIM aplikacije (AID: A0 00 00 00 87 10 02)
-            byte[] usimSelect = _card.SendApdu(0x00, 0xA4, 0x04, 0x00, 0x07, 0xA0, 0x00, 0x00, 0x00, 0x87, 0x10, 0x02);
-            if (usimSelect.Length >= 2 && (usimSelect[0] == 0x90 || usimSelect[0] == 0x61))
+            // 1. Proveri da li kartica podržava moderni ISO 7816-4 (Cla = 0x00) za Master File (3F00)
+            byte[] mfSelect = _card.SendApdu(0x00, 0xA4, 0x00, 0x04, 0x02, 0x3F, 0x00);
+            if (mfSelect.Length >= 2 && (mfSelect[0] == 0x90 || mfSelect[0] == 0x61))
             {
-                _card.Cla = 0x00; // Moderna USIM kartica
+                _card.Cla = 0x00;
+                // Pokušaj i izbor USIM apleta (AID: A0 00 00 00 87 10 02)
+                _card.SendApdu(0x00, 0xA4, 0x04, 0x00, 0x07, 0xA0, 0x00, 0x00, 0x00, 0x87, 0x10, 0x02);
             }
             else
             {
-                _card.Cla = 0xA0; // Klasična 2G GSM kartica
+                _card.Cla = 0xA0; // Starija 2G GSM kartica
             }
         }
-
         public bool IsPinRequired(out int remainingAttempts)
         {
             remainingAttempts = 3;
