@@ -24,7 +24,7 @@ namespace SimCardReader
         public DateTime Timestamp { get; set; }
         public string TimestampText { get; set; } = "";
         public string SenderNumber { get; set; } = "";
-        public string ContactName { get; set; }
+        public string? ContactName { get; set; }
         public string Text { get; set; } = "";
         public bool IsUnread { get; set; }
         public bool IsOutgoing { get; set; } // Novo: da li je poslata poruka
