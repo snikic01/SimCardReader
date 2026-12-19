@@ -113,6 +113,84 @@ namespace SimCardReader
             return '.';
         }
 
+                // Pretvara string cifara (npr. "064123456") u GSM BCD format sa obrnutim polubajtovima
+        public static byte[] EncodeBcdNumber(string phone, out byte tonNpi, out byte bcdByteLength)
+        {
+            // 0x91 = međunarodni format (+381...), 0x81 = lokalni format (064...)
+            tonNpi = phone.StartsWith("+") ? (byte)0x91 : (byte)0x81;
+            string clean = phone.TrimStart('+');
+
+            // Izračunavamo koliko bajtova zauzimaju cifre (2 cifre po bajtu)
+            int numDigits = clean.Length;
+            int digitBytes = (numDigits + 1) / 2;
+
+            // bcdByteLength uključuje 1 bajt za TON/NPI + bajtove samih cifara
+            bcdByteLength = (byte)(digitBytes + 1);
+
+            byte[] result = new byte[10]; // Maksimalno 10 bajtova za broj u EF_ADN
+            for (int i = 0; i < result.Length; i++) result[i] = 0xFF;
+
+            for (int i = 0; i < numDigits && i < 20; i += 2)
+            {
+                int lo = CharToBcdNibble(clean[i]);
+                int hi = (i + 1 < numDigits) ? CharToBcdNibble(clean[i + 1]) : 0x0F;
+                result[i / 2] = (byte)((hi << 4) | lo);
+            }
+            return result;
+        }
+
+        private static int CharToBcdNibble(char c) => c switch
+        {
+            >= '0' and <= '9' => c - '0',
+            '*' => 0x0A,
+            '#' => 0x0B,
+            _ => 0x0F
+        };
+
+        // Pakuje običan ASCII tekst u 7-bitni GSM septet niz (8 karaktera staje u 7 bajtova)
+        public static byte[] EncodeGsm7Bit(string text, out byte septetCount)
+        {
+            septetCount = (byte)Math.Min(text.Length, 160);
+            int byteLen = (septetCount * 7 + 7) / 8;
+            byte[] packed = new byte[byteLen];
+
+            for (int i = 0; i < septetCount; i++)
+            {
+                byte c = (byte)(text[i] & 0x7F);
+                if (text[i] == '@') c = 0x00;
+                else if (text[i] == '$') c = 0x02;
+                else if (text[i] == '_') c = 0x11;
+
+                int bitOffset = i * 7;
+                int byteIdx = bitOffset / 8;
+                int shift = bitOffset % 8;
+
+                packed[byteIdx] |= (byte)(c << shift);
+                if (shift > 1 && byteIdx + 1 < byteLen)
+                {
+                    packed[byteIdx + 1] |= (byte)(c >> (8 - shift));
+                }
+            }
+            return packed;
+        }
+
+        // Pakuje trenutni DateTime u 7-bajtni GSM PDU Timestamp (YY MM DD HH MM SS TZ)
+        public static byte[] EncodeGsmTimestamp(DateTime dt)
+        {
+            byte ToSwappedBcd(int val) => (byte)(((val % 10) << 4) | (val / 10));
+
+            return new byte[]
+            {
+                ToSwappedBcd(dt.Year % 100), // Godina (npr. 26 za 2026)
+                ToSwappedBcd(dt.Month),      // Mesec
+                ToSwappedBcd(dt.Day),        // Dan
+                ToSwappedBcd(dt.Hour),       // Sat
+                ToSwappedBcd(dt.Minute),     // Minut
+                ToSwappedBcd(dt.Second),     // Sekund
+                0x04                         // Vremenska zona (+1h CET = 4 četvrtine sata)
+            };
+        }
+
         public static SmsMessage ParseSmsPdu(int slot, byte[] rec, int recLen)
         {
             try

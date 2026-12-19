@@ -51,6 +51,41 @@ namespace SimCardReader
             _btnRead.FlatAppearance.BorderSize = 0;
             _btnRead.Click += BtnRead_Click;
 
+            // Dugme za upis novog kontakta na karticu
+            var btnAddContact = new Button
+            {
+                Text = "➕ Dodaj kontakt",
+                Location = new Point(345, 11),
+                Width = 140,
+                Height = 38,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(46, 125, 50),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnAddContact.FlatAppearance.BorderSize = 0;
+            btnAddContact.Click += BtnAddContact_Click;
+
+            // Dugme za upis nove poruke sa trenutnim timestamp-om na karticu
+            var btnAddSms = new Button
+            {
+                Text = "✉️ Upis poruke",
+                Location = new Point(495, 11),
+                Width = 130,
+                Height = 38,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(142, 68, 173),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnAddSms.FlatAppearance.BorderSize = 0;
+            btnAddSms.Click += BtnAddSms_Click;
+
+            topPanel.Controls.Add(btnAddContact);
+            topPanel.Controls.Add(btnAddSms);
+
             _btnPin = new Button
             {
                 Text = "🔒 Unesi PIN",
@@ -213,6 +248,99 @@ namespace SimCardReader
             {
                 SetButtonsEnabled(true);
             }
+        }
+
+                // Otvara dijalog za unos imena i broja telefona i upisuje ih u EF_ADN na kartici
+        private void BtnAddContact_Click(object? sender, EventArgs e)
+        {
+            if (!ShowTwoFieldDialog("➕ Novi kontakt na SIM kartici", "Ime kontakta (max 20 slova):", "Broj telefona (npr. +38164...):", out string name, out string phone))
+                return;
+
+            using var card = new SmartCardConnection();
+            if (!card.ConnectFirstAvailableReader(out string? readerName, out string? err))
+            {
+                MessageBox.Show(err, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var fs = new Iso7816FileSystem(card);
+            if (fs.IsPinRequired(out int attempts)) HandlePinUnlock(card, attempts);
+
+            // Pozivamo našu novu klasu Iso7816FileWriter za upis u EEPROM
+            var writer = new Iso7816FileWriter(card);
+            if (writer.WriteContact(name, phone, out string resultMsg))
+            {
+                MessageBox.Show(resultMsg, "Uspešan upis", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader"); // Odmah osvežava stablo i chat!
+            }
+            else
+            {
+                MessageBox.Show(resultMsg, "Greška pri upisu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        // Otvara dijalog za unos broja i teksta poruke i upisuje je u EF_SMS sa trenutnim vremenom
+        private void BtnAddSms_Click(object? sender, EventArgs e)
+        {
+            if (!ShowTwoFieldDialog("✉️ Upis SMS poruke na SIM", "Broj pošiljaoca (npr. +38164...):", "Tekst poruke (do 160 karaktera):", out string senderNum, out string smsText))
+                return;
+
+            using var card = new SmartCardConnection();
+            if (!card.ConnectFirstAvailableReader(out string? readerName, out string? err))
+            {
+                MessageBox.Show(err, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var fs = new Iso7816FileSystem(card);
+            if (fs.IsPinRequired(out int attempts)) HandlePinUnlock(card, attempts);
+
+            // Beležimo tačan trenutak kada je poruka napravljena (DateTime.Now)
+            DateTime now = DateTime.Now;
+            var writer = new Iso7816FileWriter(card);
+            if (writer.WriteSmsMessage(senderNum, smsText, now, out string resultMsg))
+            {
+                MessageBox.Show(resultMsg, "Uspešan upis", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader"); // Odmah prikazuje poruku u chatu!
+            }
+            else
+            {
+                MessageBox.Show(resultMsg, "Greška pri upisu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        // Univerzalni tamni dijalog sa dva polja za unos (koriste ga i kontakt i SMS)
+        private bool ShowTwoFieldDialog(string title, string label1, string label2, out string val1, out string val2)
+        {
+            val1 = ""; val2 = "";
+            using var dlg = new Form
+            {
+                Width = 420, Height = 260, FormBorderStyle = FormBorderStyle.FixedDialog,
+                Text = title, StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false, MinimizeBox = false,
+                BackColor = Color.FromArgb(32, 35, 42), ForeColor = Color.White, Font = new Font("Segoe UI", 9.5f)
+            };
+
+            var lbl1 = new Label { Left = 20, Top = 15, Width = 365, Text = label1 };
+            var txt1 = new TextBox { Left = 20, Top = 38, Width = 365, BackColor = Color.FromArgb(24, 26, 31), ForeColor = Color.White };
+            var lbl2 = new Label { Left = 20, Top = 75, Width = 365, Text = label2 };
+            var txt2 = new TextBox { Left = 20, Top = 98, Width = 365, Height = 60, Multiline = true, BackColor = Color.FromArgb(24, 26, 31), ForeColor = Color.White };
+
+            var btnSave = new Button { Text = "Sačuvaj na SIM", Left = 195, Top = 172, Width = 110, Height = 34, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 122, 204), ForeColor = Color.White };
+            btnSave.FlatAppearance.BorderSize = 0;
+            var btnCancel = new Button { Text = "Otkaži", Left = 315, Top = 172, Width = 70, Height = 34, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(55, 60, 70), ForeColor = Color.White };
+            btnCancel.FlatAppearance.BorderSize = 0;
+
+            dlg.Controls.AddRange(new Control[] { lbl1, txt1, lbl2, txt2, btnSave, btnCancel });
+            dlg.AcceptButton = btnSave; dlg.CancelButton = btnCancel;
+
+            if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(txt1.Text) && !string.IsNullOrWhiteSpace(txt2.Text))
+            {
+                val1 = txt1.Text.Trim();
+                val2 = txt2.Text.Trim();
+                return true;
+            }
+            return false;
         }
 
         private bool HandlePinUnlock(SmartCardConnection card, int attempts)
