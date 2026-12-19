@@ -217,6 +217,211 @@ namespace SimCardReader
             return false;
         }
 
+                // Izmena postojeće SMS poruke u tačno određenom slotu (1..totalSlots) sa novim tekstom i vremenom
+        public bool EditSmsMessage(int slotNumber, string senderNumber, string newText, DateTime timestamp, out string message)
+        {
+            SelectFile(0x3F, 0x00);
+            byte[] selTel = SelectFile(0x7F, 0x10);
+            if (!IsSelectSuccess(selTel)) { message = "DF_TELECOM nije dostupan."; return false; }
+
+            byte[] selSms = SelectFile(0x6F, 0x3C);
+            if (!IsSelectSuccess(selSms)) { message = "EF_SMS fajl nije pronađen."; return false; }
+
+            byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, selSms[1]);
+            if (!TryParseRecordMetadata(meta, out byte recLen, out int totalSlots))
+            {
+                message = "Neuspešno čitanje strukture SMS memorije.";
+                return false;
+            }
+
+            if (slotNumber < 1 || slotNumber > totalSlots)
+            {
+                message = $"Nevažeći broj slota! Dozvoljeno: 1 – {totalSlots}.";
+                return false;
+            }
+
+            // Pakujemo novi PDU zapis sa novim tekstom i trenutnim vremenom
+            byte[] smsRecord = BuildSmsPduRecord(recLen, senderNumber, newText, timestamp);
+
+            // Šaljemo UPDATE RECORD (0xDC) direktno na izabrani slotNumber
+            byte[] updateCmd = new byte[5 + recLen];
+            updateCmd[0] = _card.Cla;
+            updateCmd[1] = 0xDC;
+            updateCmd[2] = (byte)slotNumber;
+            updateCmd[3] = 0x04;
+            updateCmd[4] = recLen;
+            Array.Copy(smsRecord, 0, updateCmd, 5, recLen);
+
+            byte[] res = _card.SendApdu(updateCmd);
+            if (res.Length >= 2 && res[0] == 0x90 && res[1] == 0x00)
+            {
+                message = $"Poruka u slotu #{slotNumber} je uspešno izmenjena!";
+                return true;
+            }
+
+            message = $"Kartica je odbila izmenu slota #{slotNumber} (Status: {BitConverter.ToString(res)}).";
+            return false;
+        }
+
+        // Trajno briše pojedinačnu SMS poruku u zadatom slotu (prepisuje ceo zapis nulama/0xFF)
+        public bool DeleteSmsMessage(int slotNumber, out string message)
+        {
+            SelectFile(0x3F, 0x00);
+            if (!IsSelectSuccess(SelectFile(0x7F, 0x10))) { message = "DF_TELECOM nije dostupan."; return false; }
+
+            byte[] selSms = SelectFile(0x6F, 0x3C);
+            if (!IsSelectSuccess(selSms)) { message = "EF_SMS nije pronađen."; return false; }
+
+            byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, selSms[1]);
+            if (!TryParseRecordMetadata(meta, out byte recLen, out int totalSlots) || slotNumber < 1 || slotNumber > totalSlots)
+            {
+                message = "Nevažeći broj SMS slota.";
+                return false;
+            }
+
+            // Prazan SMS zapis: prvi bajt = 0x00 (slobodan slot), ostali bajtovi = 0xFF (trajno brisanje teksta)
+            byte[] emptyRecord = new byte[recLen];
+            emptyRecord[0] = 0x00;
+            for (int i = 1; i < recLen; i++) emptyRecord[i] = 0xFF;
+
+            byte[] updateCmd = new byte[5 + recLen];
+            updateCmd[0] = _card.Cla;
+            updateCmd[1] = 0xDC;
+            updateCmd[2] = (byte)slotNumber;
+            updateCmd[3] = 0x04;
+            updateCmd[4] = recLen;
+            Array.Copy(emptyRecord, 0, updateCmd, 5, recLen);
+
+            byte[] res = _card.SendApdu(updateCmd);
+            if (res.Length >= 2 && res[0] == 0x90 && res[1] == 0x00)
+            {
+                message = $"SMS poruka u slotu #{slotNumber} je trajno obrisana!";
+                return true;
+            }
+
+            message = $"Greška pri brisanju slota #{slotNumber} (Status: {BitConverter.ToString(res)}).";
+            return false;
+        }
+
+        // HARD WIPE: Prepisuje sve slotove u SMS memoriji (6F3C), Imeniku (6F3A) i Pozivima (6F44)
+        public bool HardWipeCard(out string report)
+        {
+            int wipedSms = 0, wipedContacts = 0, wipedCalls = 0;
+
+            SelectFile(0x3F, 0x00);
+            if (!IsSelectSuccess(SelectFile(0x7F, 0x10)))
+            {
+                report = "DF_TELECOM nije dostupan na ovoj kartici.";
+                return false;
+            }
+
+            // 1. Brisanje svih SMS poruka (EF_SMS - 6F3C)
+            byte[] selSms = SelectFile(0x6F, 0x3C);
+            if (IsSelectSuccess(selSms))
+            {
+                byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, selSms[1]);
+                if (TryParseRecordMetadata(meta, out byte recLen, out int totalSlots))
+                {
+                    byte[] blankSms = new byte[recLen];
+                    blankSms[0] = 0x00;
+                    for (int i = 1; i < recLen; i++) blankSms[i] = 0xFF;
+
+                    for (int r = 1; r <= totalSlots; r++)
+                    {
+                        byte[] cmd = new byte[5 + recLen];
+                        cmd[0] = _card.Cla; cmd[1] = 0xDC; cmd[2] = (byte)r; cmd[3] = 0x04; cmd[4] = recLen;
+                        Array.Copy(blankSms, 0, cmd, 5, recLen);
+                        byte[] res = _card.SendApdu(cmd);
+                        if (res.Length >= 2 && res[0] == 0x90) wipedSms++;
+                    }
+                }
+            }
+
+            // 2. Brisanje svih kontakata iz imenika (EF_ADN - 6F3A)
+            byte[] selAdn = SelectFile(0x6F, 0x3A);
+            if (IsSelectSuccess(selAdn))
+            {
+                byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, selAdn[1]);
+                if (TryParseRecordMetadata(meta, out byte recLen, out int totalContacts))
+                {
+                    byte[] blankContact = new byte[recLen];
+                    for (int i = 0; i < recLen; i++) blankContact[i] = 0xFF;
+
+                    for (int r = 1; r <= totalContacts; r++)
+                    {
+                        // Prvo proverimo da li je slot uopšte zauzet da ne bismo nepotrebno trošili EEPROM cikluse
+                        byte[] check = _card.SendApdu(_card.Cla, 0xB2, (byte)r, 0x04, recLen);
+                        if (check.Length >= recLen + 2 && check[0] == 0xFF) continue;
+
+                        byte[] cmd = new byte[5 + recLen];
+                        cmd[0] = _card.Cla; cmd[1] = 0xDC; cmd[2] = (byte)r; cmd[3] = 0x04; cmd[4] = recLen;
+                        Array.Copy(blankContact, 0, cmd, 5, recLen);
+                        byte[] res = _card.SendApdu(cmd);
+                        if (res.Length >= 2 && res[0] == 0x90) wipedContacts++;
+                    }
+                }
+            }
+
+            // 3. Brisanje istorije poslednjih poziva (EF_LND - 6F44)
+            byte[] selLnd = SelectFile(0x6F, 0x44);
+            if (IsSelectSuccess(selLnd))
+            {
+                byte[] meta = _card.SendApdu(_card.Cla, 0xC0, 0x00, 0x00, selLnd[1]);
+                if (TryParseRecordMetadata(meta, out byte recLen, out int totalCalls))
+                {
+                    byte[] blankCall = new byte[recLen];
+                    for (int i = 0; i < recLen; i++) blankCall[i] = 0xFF;
+
+                    for (int r = 1; r <= totalCalls; r++)
+                    {
+                        byte[] cmd = new byte[5 + recLen];
+                        cmd[0] = _card.Cla; cmd[1] = 0xDC; cmd[2] = (byte)r; cmd[3] = 0x04; cmd[4] = recLen;
+                        Array.Copy(blankCall, 0, cmd, 5, recLen);
+                        byte[] res = _card.SendApdu(cmd);
+                        if (res.Length >= 2 && res[0] == 0x90) wipedCalls++;
+                    }
+                }
+            }
+
+            report = $"HARD WIPE ZAVRŠEN!\n\n• Prebrisano SMS slotova: {wipedSms}\n• Obrisano kontakata: {wipedContacts}\n• Obrisano poziva: {wipedCalls}";
+            return true;
+        }
+
+        // Pomoćna metoda koja pakuje tekst i vreme u binarni PDU zapis (koriste je WriteSmsMessage i EditSmsMessage)
+        private byte[] BuildSmsPduRecord(byte recLen, string senderNumber, string text, DateTime timestamp)
+        {
+            byte[] smsRecord = new byte[recLen];
+            for (int i = 0; i < recLen; i++) smsRecord[i] = 0xFF;
+
+            int pos = 0;
+            smsRecord[pos++] = 0x01; // Status: pročitana primljena poruka
+            smsRecord[pos++] = 0x00; // SMSC dužina = 0
+            smsRecord[pos++] = 0x04; // PDU-Type = SMS-DELIVER
+
+            byte[] bcdSender = GsmDecoders.EncodeBcdNumber(senderNumber, out byte tonNpi, out _);
+            string cleanDigits = senderNumber.TrimStart('+');
+            smsRecord[pos++] = (byte)cleanDigits.Length;
+            smsRecord[pos++] = tonNpi;
+
+            int senderByteCount = (cleanDigits.Length + 1) / 2;
+            Array.Copy(bcdSender, 0, smsRecord, pos, senderByteCount);
+            pos += senderByteCount;
+
+            smsRecord[pos++] = 0x00; // PID
+            smsRecord[pos++] = 0x00; // DCS (7-bit GSM)
+
+            byte[] tsBytes = GsmDecoders.EncodeGsmTimestamp(timestamp);
+            Array.Copy(tsBytes, 0, smsRecord, pos, 7);
+            pos += 7;
+
+            byte[] encodedText = GsmDecoders.EncodeGsm7Bit(text, out byte septetCount);
+            smsRecord[pos++] = septetCount;
+
+            int maxSpace = recLen - pos;
+            Array.Copy(encodedText, 0, smsRecord, pos, Math.Min(encodedText.Length, maxSpace));
+            return smsRecord;
+        }
+
         // Pomoćna metoda za izbor fajla/direktorijuma (SELECT 0xA4)
         private byte[] SelectFile(byte hi, byte lo)
         {

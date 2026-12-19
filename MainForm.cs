@@ -297,12 +297,9 @@ namespace SimCardReader
             }
         }
 
-        // Otvara dijalog za unos broja i teksta poruke i upisuje je u EF_SMS sa trenutnim vremenom
+                // Otvara menadžer za poruke (Novi upis, Izmena slota, Brisanje slota ili Hard Wipe kartice)
         private void BtnAddSms_Click(object? sender, EventArgs e)
         {
-            if (!ShowTwoFieldDialog("✉️ Upis SMS poruke na SIM", "Broj pošiljaoca (npr. +38164...):", "Tekst poruke (do 160 karaktera):", out string senderNum, out string smsText))
-                return;
-
             using var card = new SmartCardConnection();
             if (!card.ConnectFirstAvailableReader(out string? readerName, out string? err))
             {
@@ -313,21 +310,278 @@ namespace SimCardReader
             var fs = new Iso7816FileSystem(card);
             if (fs.IsPinRequired(out int attempts)) HandlePinUnlock(card, attempts);
 
-            // Beležimo tačan trenutak kada je poruka napravljena (DateTime.Now)
-            DateTime now = DateTime.Now;
+            // Ako podaci još nisu učitani, učitavamo ih da bismo imali listu postojećih slotova za Edit/Delete
+            if (_lastData == null)
+            {
+                LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader");
+            }
+
+            // Kreiramo dijalog sa izborom akcije
+            using var dlg = new Form
+            {
+                Width = 460,
+                Height = 360,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                Text = "✉️ SMS Menadžer & Brisanje EEPROM memorije",
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.FromArgb(32, 35, 42),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+
+            var lblMode = new Label { Left = 20, Top = 15, Width = 405, Text = "Izaberite akciju nad SIM karticom:" };
+
+            // Padajući meni sa postojećim porukama ili opcijom za novu poruku
+            var cmbSlot = new ComboBox
+            {
+                Left = 20,
+                Top = 40,
+                Width = 405,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(24, 26, 31),
+                ForeColor = Color.White
+            };
+
+            cmbSlot.Items.Add("➕ [NOVO] Upiši u prvi slobodan slot");
+            if (_lastData != null)
+            {
+                foreach (var m in _lastData.Messages)
+                {
+                    string preview = m.Text.Length > 25 ? m.Text.Substring(0, 25) + "..." : m.Text;
+                    cmbSlot.Items.Add($"Slot #{m.Slot:D2} | {m.SenderNumber} | {preview}");
+                }
+            }
+            cmbSlot.SelectedIndex = 0;
+
+            var lblSender = new Label { Left = 20, Top = 78, Width = 405, Text = "Broj telefona (npr. +38164...):" };
+            var txtSender = new TextBox { Left = 20, Top = 100, Width = 405, BackColor = Color.FromArgb(24, 26, 31), ForeColor = Color.White };
+
+            var lblText = new Label { Left = 20, Top = 135, Width = 405, Text = "Tekst poruke (upisuje se sa trenutnim vremenom):" };
+            var txtText = new TextBox { Left = 20, Top = 158, Width = 405, Height = 65, Multiline = true, BackColor = Color.FromArgb(24, 26, 31), ForeColor = Color.White };
+
+            // Kada korisnik izabere postojeći slot iz liste, automatski popunjavamo broj i tekst radi lakšeg Edit-a
+            cmbSlot.SelectedIndexChanged += (s, ev) =>
+            {
+                if (cmbSlot.SelectedIndex == 0)
+                {
+                    txtSender.Text = "";
+                    txtText.Text = "";
+                }
+                else if (_lastData != null && cmbSlot.SelectedIndex - 1 < _lastData.Messages.Count)
+                {
+                    var selectedMsg = _lastData.Messages[cmbSlot.SelectedIndex - 1];
+                    txtSender.Text = selectedMsg.SenderNumber;
+                    txtText.Text = selectedMsg.Text;
+                }
+            };
+
+            // Dugme 1: Sačuvaj (Novi upis ili Edit postojećeg slota)
+            var btnSave = new Button
+            {
+                Text = "💾 Sačuvaj / Izmeni",
+                Left = 20,
+                Top = 240,
+                Width = 140,
+                Height = 36,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(0, 122, 204),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+            };
+            btnSave.FlatAppearance.BorderSize = 0;
+
+            // Dugme 2: Obriši izabrani slot
+            var btnDeleteSlot = new Button
+            {
+                Text = "🗑️ Obriši slot",
+                Left = 170,
+                Top = 240,
+                Width = 115,
+                Height = 36,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(180, 95, 30),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+            };
+            btnDeleteSlot.FlatAppearance.BorderSize = 0;
+
+            // Dugme 3: HARD WIPE (Brisanje cele kartice sa 3s sigurnosnim tajmerom)
+            var btnHardWipe = new Button
+            {
+                Text = "☢️ HARD WIPE",
+                Left = 295,
+                Top = 240,
+                Width = 130,
+                Height = 36,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(165, 35, 45),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+            };
+            btnHardWipe.FlatAppearance.BorderSize = 0;
+
             var writer = new Iso7816FileWriter(card);
-            if (writer.WriteSmsMessage(senderNum, smsText, now, out string resultMsg))
+
+            // Logika za Upis / Edit
+            btnSave.Click += (s, ev) =>
             {
-                MessageBox.Show(resultMsg, "Uspešan upis", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader"); // Odmah prikazuje poruku u chatu!
-            }
-            else
+                if (string.IsNullOrWhiteSpace(txtSender.Text) || string.IsNullOrWhiteSpace(txtText.Text))
+                {
+                    MessageBox.Show("Unesite broj telefona i tekst poruke.", "Upozorenje", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                bool ok;
+                string resMsg;
+                if (cmbSlot.SelectedIndex == 0)
+                {
+                    ok = writer.WriteSmsMessage(txtSender.Text.Trim(), txtText.Text.Trim(), DateTime.Now, out resMsg);
+                }
+                else
+                {
+                    int slotNum = _lastData!.Messages[cmbSlot.SelectedIndex - 1].Slot;
+                    ok = writer.EditSmsMessage(slotNum, txtSender.Text.Trim(), txtText.Text.Trim(), DateTime.Now, out resMsg);
+                }
+
+                MessageBox.Show(resMsg, ok ? "Uspeh" : "Greška", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                if (ok)
+                {
+                    LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader");
+                    dlg.Close();
+                }
+            };
+
+            // Logika za brisanje pojedinačnog slota
+            btnDeleteSlot.Click += (s, ev) =>
             {
-                MessageBox.Show(resultMsg, "Greška pri upisu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+                if (cmbSlot.SelectedIndex == 0)
+                {
+                    MessageBox.Show("Izaberite konkretan slot iz padajuće liste koji želite da obrišete.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                int slotNum = _lastData!.Messages[cmbSlot.SelectedIndex - 1].Slot;
+                if (writer.DeleteSmsMessage(slotNum, out string resMsg))
+                {
+                    MessageBox.Show(resMsg, "Obrisano", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader");
+                    dlg.Close();
+                }
+                else
+                {
+                    MessageBox.Show(resMsg, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            };
+
+            // Logika za HARD WIPE sa sigurnosnim tajmerom od 3 sekunde
+            btnHardWipe.Click += (s, ev) =>
+            {
+                if (ShowHardWipeConfirmation())
+                {
+                    if (writer.HardWipeCard(out string wipeReport))
+                    {
+                        MessageBox.Show(wipeReport, "Hard Wipe Završен", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader");
+                        dlg.Close();
+                    }
+                    else
+                    {
+                        MessageBox.Show(wipeReport, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            };
+
+            dlg.Controls.AddRange(new Control[] { lblMode, cmbSlot, lblSender, txtSender, lblText, txtText, btnSave, btnDeleteSlot, btnHardWipe });
+            dlg.ShowDialog(this);
         }
 
-                // Otvara prompt za unos imena .json fajla i eksportuje učitane kontakte i poruke
+        // Sigurnosni dijalog za HARD WIPE sa odbrojavanjem od 3 sekunde (sivo dugme -> crveno dugme)
+        private bool ShowHardWipeConfirmation()
+        {
+            using var confirmDlg = new Form
+            {
+                Width = 440,
+                Height = 230,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                Text = "⚠️ UPOZORENJE: Trajno brisanje SIM kartice",
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.FromArgb(32, 35, 42),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+
+            var lblWarn = new Label
+            {
+                Left = 20,
+                Top = 18,
+                Width = 385,
+                Height = 75,
+                Text = "Da li ste sigurni da želite da obrišete SVE korisničke podatke sa kartice?\n\nOva akcija trajno prepisuje sve SMS poruke, ceo imenik i istoriju poziva u EEPROM memoriji i ne može se poništiti!",
+                ForeColor = Color.FromArgb(240, 200, 120)
+            };
+
+            int secondsLeft = 3;
+
+            // Dugme za potvrdu: na početku je SIVO i onemogućeno (Enabled = false)
+            var btnConfirm = new Button
+            {
+                Text = $"☢️ Potvrdi brisanje ({secondsLeft}s)",
+                Left = 165,
+                Top = 125,
+                Width = 155,
+                Height = 38,
+                Enabled = false,
+                DialogResult = DialogResult.OK,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(85, 88, 95), // Siva boja dok traje tajmer
+                ForeColor = Color.LightGray,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+                btnConfirm.FlatAppearance.BorderSize = 0;
+            var btnCancel = new Button
+            {
+                Text = "Odustani",
+                Left = 330,
+                Top = 125,
+                Width = 80,
+                Height = 38,
+                DialogResult = DialogResult.Cancel,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(55, 60, 70),
+                ForeColor = Color.White
+            };
+                btnCancel.FlatAppearance.BorderSize = 0;
+            // Tajmer koji otkucava svake 1 sekunde (1000 ms)
+            var countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+                countdownTimer.Tick += (s, e) =>
+            {
+                secondsLeft--;
+                if (secondsLeft > 0)
+                {
+                btnConfirm.Text = $"Potvrdi brisanje ({secondsLeft}s)";
+                }
+                else
+                {
+            // Kada istekne 3 sekunde: zaustavljamo tajmer, bojimo dugme u CRVENO i omogućavamo klik!
+                countdownTimer.Stop();
+                btnConfirm.Text = "☢️ OBRIŠI SVE";
+                btnConfirm.BackColor = Color.FromArgb(200, 35, 51); // Jarko crvena boja
+                btnConfirm.ForeColor = Color.White;
+                btnConfirm.Enabled = true;
+                }
+            };
+                confirmDlg.Shown += (s, e) => countdownTimer.Start();
+                confirmDlg.FormClosed += (s, e) => countdownTimer.Dispose();
+                confirmDlg.Controls.AddRange(new Control[] { lblWarn, btnConfirm, btnCancel });
+                confirmDlg.CancelButton = btnCancel;
+                return confirmDlg.ShowDialog(this) == DialogResult.OK;
+                }
+
+        // Otvara prompt za unos imena .json fajla i eksportuje učitane kontakte i poruke
         private void BtnExportJson_Click(object? sender, EventArgs e)
         {
             // Ako podaci još nisu učitani sa kartice, prvo ih učitamo automatski
