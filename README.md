@@ -52,7 +52,7 @@ SimCardReader/
 * **SDK:** .NET 8.0 / 10.0 Windows Desktop SDK
 
 ```bash
-git clone https://github.com<your-username>/SimCardReader.git
+git clone https://github.com<snikic01>/SimCardReader.git
 cd SimCardReader
 dotnet run
 ```
