@@ -521,12 +521,12 @@ namespace SimCardReader
             _btnPin.Enabled = enabled;
         }
 
-        private string? ShowPinPrompt(int remainingAttempts)
+                private string? ShowPinPrompt(int remainingAttempts)
         {
             using var prompt = new Form
             {
-                Width = 380,
-                Height = 200,
+                Width = 420,
+                Height = 235,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 Text = "🔒 SIM Kartica je zaključana PIN-om",
                 StartPosition = FormStartPosition.CenterParent,
@@ -540,9 +540,9 @@ namespace SimCardReader
             var lblInfo = new Label
             {
                 Left = 20,
-                Top = 18,
-                Width = 325,
-                Height = 40,
+                Top = 16,
+                Width = 365,
+                Height = 56,
                 Text = $"Unesite PIN1 kod (4–8 cifara).\nPreostalo pokušaja pre blokade: {remainingAttempts}",
                 ForeColor = remainingAttempts == 1 ? Color.FromArgb(224, 108, 117) : Color.LightGray
             };
@@ -550,54 +550,61 @@ namespace SimCardReader
             var txtPin = new TextBox
             {
                 Left = 20,
-                Top = 68,
-                Width = 325,
+                Top = 82,
+                Width = 365,
                 MaxLength = 8,
                 PasswordChar = '●',
                 BackColor = Color.FromArgb(24, 26, 31),
                 ForeColor = Color.White,
                 Font = new Font("Consolas", 12f)
             };
-                txtPin.KeyPress += (s, e) =>
+
+            txtPin.KeyPress += (s, e) =>
             {
                 if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
-                e.Handled = true;
+                    e.Handled = true;
             };
+
             var btnOk = new Button
             {
                 Text = "Otključaj",
-                Left = 175,
-                Top = 112,
-                Width = 80,
-                Height = 32,
+                Left = 195,
+                Top = 132,
+                Width = 95,
+                Height = 36,
                 DialogResult = DialogResult.OK,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(0, 122, 204),
-                ForeColor = Color.White
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
             };
-                btnOk.FlatAppearance.BorderSize = 0;
+            btnOk.FlatAppearance.BorderSize = 0;
+
             var btnCancel = new Button
             {
                 Text = "Otkaži",
-                Left = 265,
-                Top = 112,
-                Width = 80,
-                Height = 32,
+                Left = 300,
+                Top = 132,
+                Width = 85,
+                Height = 36,
                 DialogResult = DialogResult.Cancel,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(55, 60, 70),
-                ForeColor = Color.White
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f)
             };
-                btnCancel.FlatAppearance.BorderSize = 0;
-                prompt.Controls.Add(lblInfo);
-                prompt.Controls.Add(txtPin);
-                prompt.Controls.Add(btnOk);
-                prompt.Controls.Add(btnCancel);
-                prompt.AcceptButton = btnOk;
-                prompt.CancelButton = btnCancel;
+            btnCancel.FlatAppearance.BorderSize = 0;
+
+            prompt.Controls.Add(lblInfo);
+            prompt.Controls.Add(txtPin);
+            prompt.Controls.Add(btnOk);
+            prompt.Controls.Add(btnCancel);
+            prompt.AcceptButton = btnOk;
+            prompt.CancelButton = btnCancel;
+
             return prompt.ShowDialog(this) == DialogResult.OK ? txtPin.Text : null;
-                
         }
+
         private void PopulateTree(SimDumpResult data)
         {
                 _treeData.BeginUpdate();
