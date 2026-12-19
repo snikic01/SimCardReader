@@ -31,20 +31,21 @@ namespace SimCardReader
             Font = new Font("Segoe UI", 10f);
 
             // Gornji responzivni kontejner sa 4 jednake kolone (svako dugme dobija 25% širine)
+                        // Gornji responzivni kontejner sa 5 jednakih kolona (svako dugme dobija 20% širine)
             var buttonGrid = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 Height = 56,
-                ColumnCount = 4,
+                ColumnCount = 5,
                 RowCount = 1,
                 BackColor = Color.FromArgb(32, 35, 42),
                 Padding = new Padding(12, 9, 12, 9)
             };
 
-            // Svaka kolona se ravnomerno rasteže i skuplja (25% ukupne širine prozora)
-            for (int i = 0; i < 4; i++)
+            // Svaka od 5 kolona se ravnomerno rasteže i skuplja (20% ukupne širine prozora)
+            for (int i = 0; i < 5; i++)
             {
-                buttonGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+                buttonGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
             }
             buttonGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
@@ -73,6 +74,18 @@ namespace SimCardReader
             buttonGrid.Controls.Add(_btnPin, 1, 0);
             buttonGrid.Controls.Add(btnAddContact, 2, 0);
             buttonGrid.Controls.Add(btnAddSms, 3, 0);
+
+                        // 5. Dugme za eksport kontakata i poruka u .json fajl
+            var btnExportJson = CreateToolbarButton("💾 Eksport JSON", Color.FromArgb(180, 110, 20));
+            btnExportJson.Margin = new Padding(0);
+            btnExportJson.Click += BtnExportJson_Click;
+
+            // Ubacujemo svih 5 dugmića u njihove kolone
+            buttonGrid.Controls.Add(_btnRead, 0, 0);
+            buttonGrid.Controls.Add(_btnPin, 1, 0);
+            buttonGrid.Controls.Add(btnAddContact, 2, 0);
+            buttonGrid.Controls.Add(btnAddSms, 3, 0);
+            buttonGrid.Controls.Add(btnExportJson, 4, 0);
 
             // Posebna statusna traka na dnu prozora (nikada ne prekriva dugmiće ni sadržaj)
             var statusBar = new Panel
@@ -312,6 +325,120 @@ namespace SimCardReader
             {
                 MessageBox.Show(resultMsg, "Greška pri upisu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+                // Otvara prompt za unos imena .json fajla i eksportuje učitane kontakte i poruke
+        private void BtnExportJson_Click(object? sender, EventArgs e)
+        {
+            // Ako podaci još nisu učitani sa kartice, prvo ih učitamo automatski
+            if (_lastData == null)
+            {
+                using var card = new SmartCardConnection();
+                if (!card.ConnectFirstAvailableReader(out string? readerName, out string? err))
+                {
+                    MessageBox.Show("Prvo povežite čitač ili učitajte podatke sa kartice.\n\nDetalji: " + err, "Nema učitanih podataka", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                var fs = new Iso7816FileSystem(card);
+                if (fs.IsPinRequired(out int attempts)) HandlePinUnlock(card, attempts);
+                LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader");
+            }
+
+            if (_lastData == null) return;
+
+            // Otvaramo dijalog za unos imena fajla (sa predloženim imenom npr. "sim_backup_20261219")
+            string defaultName = $"sim_backup_{DateTime.Now:yyyyMMdd_HHmm}";
+            string? fileName = ShowFileNamePrompt(defaultName);
+
+            // Ako je korisnik kliknuo "Ugasi" ili zatvorio prozorčić, prekidamo
+            if (fileName == null) return;
+
+            // Pozivamo našu novu klasu JsonExporter
+            if (JsonExporter.ExportToJson(_lastData, fileName, out string savedPath, out string exportError))
+            {
+                _lblStatus.Text = $"Eksportovano u: {savedPath}";
+                MessageBox.Show($"Podaci su uspešno sačuvani!\n\nLokacija fajla:\n{savedPath}", "Uspešan JSON eksport", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else
+            {
+                MessageBox.Show(exportError, "Greška pri eksportu", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // Mali tamni dijalog za unos naziva .json fajla sa dugmadima "OK" i "Ugasi"
+        private string? ShowFileNamePrompt(string defaultFileName)
+        {
+            using var prompt = new Form
+            {
+                Width = 410,
+                Height = 195,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                Text = "💾 Eksport podataka u .json",
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.FromArgb(32, 35, 42),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+
+            var lblInfo = new Label
+            {
+                Left = 20,
+                Top = 18,
+                Width = 355,
+                Text = "Unesite naziv .json fajla (ekstenzija se dodaje automatski):"
+            };
+
+            var txtName = new TextBox
+            {
+                Left = 20,
+                Top = 48,
+                Width = 355,
+                Text = defaultFileName,
+                BackColor = Color.FromArgb(24, 26, 31),
+                ForeColor = Color.White,
+                Font = new Font("Consolas", 10.5f)
+            };
+
+            // Dugme OK (potvrđuje upis)
+            var btnOk = new Button
+            {
+                Text = "OK",
+                Left = 195,
+                Top = 100,
+                Width = 85,
+                Height = 34,
+                DialogResult = DialogResult.OK,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(0, 122, 204),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            btnOk.FlatAppearance.BorderSize = 0;
+
+            // Dugme Ugasi (zatvara dijalog bez čuvanja)
+            var btnClose = new Button
+            {
+                Text = "Ugasi",
+                Left = 290,
+                Top = 100,
+                Width = 85,
+                Height = 34,
+                DialogResult = DialogResult.Cancel,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(55, 60, 70),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+            btnClose.FlatAppearance.BorderSize = 0;
+
+            prompt.Controls.AddRange(new Control[] { lblInfo, txtName, btnOk, btnClose });
+            prompt.AcceptButton = btnOk;
+            prompt.CancelButton = btnClose;
+
+            return prompt.ShowDialog(this) == DialogResult.OK ? txtName.Text : null;
         }
 
         // Univerzalni tamni dijalog sa dva polja za unos (koriste ga i kontakt i SMS)

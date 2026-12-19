@@ -10,3 +10,6 @@ obj/
 *.txt
 *.log
 *.dump
+Exports/
+*.json
+!*.csproj
