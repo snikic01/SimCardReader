@@ -32,6 +32,7 @@ namespace SimCardReader
         private IntPtr _context = IntPtr.Zero;
         private IntPtr _card = IntPtr.Zero;
         private IntPtr _pci = IntPtr.Zero;
+        private byte _detectedPinRef = 0x01;
 
         public byte Cla { get; set; } = 0xA0; // 0xA0 za 2G GSM, 0x00 za 4G/5G USIM
 
@@ -161,6 +162,108 @@ namespace SimCardReader
             }
 
             error = $"Neočekivan odgovor kartice: {BitConverter.ToString(lastRes)}";
+            return false;
+        }
+
+                // Uključuje (enable = true, INS 0x28) ili isključuje (enable = false, INS 0x26) zahtev za PIN1
+        public bool SetPinEnabled(bool enable, string currentPin, out int remainingAttempts, out string? error)
+        {
+            remainingAttempts = -1;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(currentPin) || currentPin.Length < 4 || currentPin.Length > 8)
+            {
+                error = "PIN mora imati između 4 i 8 cifara.";
+                return false;
+            }
+
+            GetRemainingPinAttempts();
+
+            byte[] cmd = new byte[13];
+            cmd[0] = Cla;
+            cmd[1] = enable ? (byte)0x28 : (byte)0x26; // 0x28 = ENABLE PIN, 0x26 = DISABLE PIN
+            cmd[2] = 0x00;
+            cmd[3] = _detectedPinRef;
+            cmd[4] = 0x08;
+
+            for (int i = 0; i < 8; i++)
+                cmd[5 + i] = i < currentPin.Length ? (byte)currentPin[i] : (byte)0xFF;
+
+            byte[] res = SendApdu(cmd);
+            if (res.Length >= 2)
+            {
+                if (res[0] == 0x90 && res[1] == 0x00) return true;
+
+                if (res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+                {
+                    remainingAttempts = res[1] & 0x0F;
+                    error = remainingAttempts > 0
+                        ? $"Pogrešan PIN! Preostalo pokušaja: {remainingAttempts}"
+                        : "SIM kartica je ZAKLJUČANA (potreban PUK kod)!";
+                    return false;
+                }
+                if (res[0] == 0x69 && res[1] == 0x84 || (res[0] == 0x69 && res[1] == 0x85))
+                {
+                    error = enable
+                        ? "PIN zaštita je već uključena na ovoj kartici."
+                        : "PIN zaštita je već isključena na ovoj kartici.";
+                    return false;
+                }
+            }
+
+            error = $"Kartica je odbila komandu (Status: {BitConverter.ToString(res)}).";
+            return false;
+        }
+
+        // Menja postojeći PIN1 kod u novi PIN1 (oba moraju imati 4–8 cifara)
+        public bool ChangePin(string oldPin, string newPin, out int remainingAttempts, out string? error)
+        {
+            remainingAttempts = -1;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(oldPin) || oldPin.Length < 4 || oldPin.Length > 8 ||
+                string.IsNullOrWhiteSpace(newPin) || newPin.Length < 4 || newPin.Length > 8)
+            {
+                error = "I stari i novi PIN moraju imati između 4 i 8 cifara.";
+                return false;
+            }
+
+            GetRemainingPinAttempts();
+
+            byte[] cmd = new byte[21];
+            cmd[0] = Cla;
+            cmd[1] = 0x24; // INS: CHANGE REFERENCE DATA
+            cmd[2] = 0x00;
+            cmd[3] = _detectedPinRef;
+            cmd[4] = 0x10;
+
+            for (int i = 0; i < 8; i++)
+                cmd[5 + i] = i < oldPin.Length ? (byte)oldPin[i] : (byte)0xFF;
+
+            for (int i = 0; i < 8; i++)
+                cmd[13 + i] = i < newPin.Length ? (byte)newPin[i] : (byte)0xFF;
+
+            byte[] res = SendApdu(cmd);
+            if (res.Length >= 2)
+            {
+                if (res[0] == 0x90 && res[1] == 0x00) return true;
+
+                if (res[0] == 0x63 && (res[1] & 0xF0) == 0xC0)
+                {
+                    remainingAttempts = res[1] & 0x0F;
+                    error = remainingAttempts > 0
+                        ? $"Pogrešan stari PIN! Preostalo pokušaja: {remainingAttempts}"
+                        : "SIM kartica je ZAKLJUČANA (potreban PUK kod)!";
+                    return false;
+                }
+                if (res[0] == 0x69 && res[1] == 0x85)
+                {
+                    error = "PIN zaštita je trenutno isključena na ovoj kartici (prvo je uključite).";
+                    return false;
+                }
+            }
+
+            error = $"Kartica je odbila promenu PIN-a (Status: {BitConverter.ToString(res)}).";
             return false;
         }
 

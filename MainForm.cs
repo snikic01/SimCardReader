@@ -233,42 +233,209 @@ namespace SimCardReader
             }
         }
 
-        private void BtnPin_Click(object? sender, EventArgs e)
+        // Otvara kompletan PIN Menadžer (Otključavanje, Paljenje/Gašenje PIN-a i Promena PIN-a)
+                private void BtnPin_Click(object? sender, EventArgs e)
         {
-            SetButtonsEnabled(false);
-            try
+            using var card = new SmartCardConnection();
+            if (!card.ConnectFirstAvailableReader(out string? readerName, out string? err))
             {
-                using var card = new SmartCardConnection();
-                if (!card.ConnectFirstAvailableReader(out string? readerName, out string? err))
+                MessageBox.Show(err, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var fs = new Iso7816FileSystem(card);
+            bool isLocked = fs.IsPinRequired(out int attempts);
+
+            // Povećane dimenzije prozora da svi tekstovi imaju dovoljno prostora na svakom DPI skaliranju
+            using var dlg = new Form
+            {
+                Width = 460,
+                Height = 415,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                Text = "🔒 PIN1 Bezbednosni Menadžer",
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.FromArgb(32, 35, 42),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f)
+            };
+
+            // Statusna labela sa dovoljno visine za dva reda teksta
+            var lblStatus = new Label
+            {
+                Left = 20,
+                Top = 16,
+                Width = 405,
+                Height = 52,
+                Text = isLocked
+                    ? $"Status: Kartica je ZAKLJUČANA\nPreostalo pokušaja: {attempts}"
+                    : $"Status: Kartica je OTKLJUČANA\nMaks. pokušaja: {(attempts > 0 ? attempts : 3)} (fiksirano u čipu)",
+                ForeColor = isLocked ? Color.FromArgb(224, 108, 117) : Color.FromArgb(152, 195, 121),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+
+            var lblPin1 = new Label
+            {
+                Left = 20,
+                Top = 78,
+                Width = 405,
+                Height = 24,
+                Text = "Trenutni PIN1 (4–8 cifara):"
+            };
+
+            var txtPin1 = new TextBox
+            {
+                Left = 20,
+                Top = 104,
+                Width = 405,
+                MaxLength = 8,
+                PasswordChar = '●',
+                BackColor = Color.FromArgb(24, 26, 31),
+                ForeColor = Color.White,
+                Font = new Font("Consolas", 11.5f)
+            };
+
+            var lblNewPin = new Label
+            {
+                Left = 20,
+                Top = 148,
+                Width = 405,
+                Height = 24,
+                Text = "Novi PIN1 (samo ako menjate PIN, 4–8 cifara):"
+            };
+
+            var txtNewPin = new TextBox
+            {
+                Left = 20,
+                Top = 174,
+                Width = 405,
+                MaxLength = 8,
+                PasswordChar = '●',
+                BackColor = Color.FromArgb(24, 26, 31),
+                ForeColor = Color.White,
+                Font = new Font("Consolas", 11.5f)
+            };
+
+            foreach (var tb in new[] { txtPin1, txtNewPin })
+            {
+                tb.KeyPress += (s, ev) =>
                 {
-                    MessageBox.Show(err, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
+                    if (!char.IsControl(ev.KeyChar) && !char.IsDigit(ev.KeyChar))
+                        ev.Handled = true;
+                };
+            }
 
-                var fs = new Iso7816FileSystem(card);
-                fs.IsPinRequired(out int attempts);
+            // 1. Dugme: Otključaj (Verify PIN)
+            var btnVerify = new Button
+            {
+                Text = "🔓 Otključaj",
+                Left = 20,
+                Top = 232,
+                Width = 195,
+                Height = 40,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(0, 122, 204),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnVerify.FlatAppearance.BorderSize = 0;
 
-                // Dijagnostički prikaz svih aktivnih PIN slotova na kartici bez trošenja pokušaja
-                string slotsInfo = card.ScanPinSlots();
-                MessageBox.Show(slotsInfo, "Pronađeni PIN slotovi na kartici", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            // 2. Dugme: Promeni PIN (Change PIN)
+            var btnChange = new Button
+            {
+                Text = "🔄 Promeni PIN",
+                Left = 230,
+                Top = 232,
+                Width = 195,
+                Height = 40,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(142, 68, 173),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnChange.FlatAppearance.BorderSize = 0;
 
-                if (HandlePinUnlock(card, attempts > 0 ? attempts : 3))
+            // 3. Dugme: Uključi PIN zaštitu (Enable PIN)
+            var btnEnable = new Button
+            {
+                Text = "✅ Uključi PIN",
+                Left = 20,
+                Top = 286,
+                Width = 195,
+                Height = 40,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(46, 125, 50),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnEnable.FlatAppearance.BorderSize = 0;
+
+            // 4. Dugme: Isključi PIN zaštitu (Disable PIN)
+            var btnDisable = new Button
+            {
+                Text = "🚫 Isključi PIN",
+                Left = 230,
+                Top = 286,
+                Width = 195,
+                Height = 40,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(180, 75, 45),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnDisable.FlatAppearance.BorderSize = 0;
+
+            btnVerify.Click += (s, ev) =>
+            {
+                if (card.VerifyPin(txtPin1.Text, out _, out string? vErr))
                 {
-                    // Odmah učitava podatke dok je kartica otključana u istoj sesiji
+                    MessageBox.Show("Kartica je uspešno otključana!", "Uspeh", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     LoadAndDisplayCardData(fs, readerName ?? "SmartCard Reader");
+                    dlg.Close();
                 }
-            }
-            catch (Exception ex)
+                else MessageBox.Show(vErr, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+
+            btnChange.Click += (s, ev) =>
             {
-                MessageBox.Show(ex.Message, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
+                if (card.ChangePin(txtPin1.Text, txtNewPin.Text, out _, out string? cErr))
+                {
+                    MessageBox.Show("PIN1 je uspešno promenjen!", "Uspeh", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    dlg.Close();
+                }
+                else MessageBox.Show(cErr, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+
+            btnEnable.Click += (s, ev) =>
             {
-                SetButtonsEnabled(true);
-            }
+                if (card.SetPinEnabled(true, txtPin1.Text, out _, out string? eErr))
+                {
+                    MessageBox.Show("PIN1 zaštita je sada UKLJUČENA na kartici!", "Uspeh", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    dlg.Close();
+                }
+                else MessageBox.Show(eErr, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+
+            btnDisable.Click += (s, ev) =>
+            {
+                if (card.SetPinEnabled(false, txtPin1.Text, out _, out string? dErr))
+                {
+                    MessageBox.Show("PIN1 zaštita je sada ISKLJUČENA na kartici!", "Uspeh", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    dlg.Close();
+                }
+                else MessageBox.Show(dErr, "Greška", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            };
+
+            dlg.Controls.AddRange(new Control[] { lblStatus, lblPin1, txtPin1, lblNewPin, txtNewPin, btnVerify, btnChange, btnEnable, btnDisable });
+            dlg.ShowDialog(this);
         }
 
-                // Otvara dijalog za unos imena i broja telefona i upisuje ih u EF_ADN na kartici
+        // Otvara dijalog za unos imena i broja telefona i upisuje ih u EF_ADN na kartici
         private void BtnAddContact_Click(object? sender, EventArgs e)
         {
             if (!ShowTwoFieldDialog("➕ Novi kontakt na SIM kartici", "Ime kontakta (max 20 slova):", "Broj telefona (npr. +38164...):", out string name, out string phone))

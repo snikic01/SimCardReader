@@ -191,7 +191,7 @@ namespace SimCardReader
             };
         }
 
-        public static SmsMessage ParseSmsPdu(int slot, byte[] rec, int recLen)
+        public static SmsMessage? ParseSmsPdu(int slot, byte[] rec, int recLen)
         {
             try
             {
