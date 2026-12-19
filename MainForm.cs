@@ -19,100 +19,82 @@ namespace SimCardReader
             InitializeUi();
         }
 
-        private void InitializeUi()
+                private void InitializeUi()
         {
+            // Osnovna podešavanja glavnog prozora aplikacije
             Text = "SIM Card Forensics & APDU Explorer";
-            Size = new Size(1200, 750);
+            Size = new Size(1250, 760);
+            MinimumSize = new Size(650, 480);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(24, 26, 31);
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 10f);
 
-            var topPanel = new Panel
+            // Gornji responzivni kontejner sa 4 jednake kolone (svako dugme dobija 25% širine)
+            var buttonGrid = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 60,
+                Height = 56,
+                ColumnCount = 4,
+                RowCount = 1,
                 BackColor = Color.FromArgb(32, 35, 42),
-                Padding = new Padding(15, 10, 15, 10)
+                Padding = new Padding(12, 9, 12, 9)
             };
 
-            _btnRead = new Button
+            // Svaka kolona se ravnomerno rasteže i skuplja (25% ukupne širine prozora)
+            for (int i = 0; i < 4; i++)
             {
-                Text = "⚡ Učitaj podatke",
-                Location = new Point(15, 11),
-                Width = 175,
-                Height = 38,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(0, 122, 204),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            _btnRead.FlatAppearance.BorderSize = 0;
+                buttonGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            }
+            buttonGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // 1. Dugme za čitanje svih podataka sa SIM kartice
+            _btnRead = CreateToolbarButton("⚡ Učitaj podatke", Color.FromArgb(0, 122, 204));
+            _btnRead.Margin = new Padding(0, 0, 8, 0);
             _btnRead.Click += BtnRead_Click;
 
-            // Dugme za upis novog kontakta na karticu
-            var btnAddContact = new Button
-            {
-                Text = "➕ Dodaj kontakt",
-                Location = new Point(345, 11),
-                Width = 140,
-                Height = 38,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(46, 125, 50),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            btnAddContact.FlatAppearance.BorderSize = 0;
+            // 2. Dugme za unos PIN1 koda
+            _btnPin = CreateToolbarButton("🔒 Unesi PIN", Color.FromArgb(55, 60, 70));
+            _btnPin.Margin = new Padding(0, 0, 8, 0);
+            _btnPin.Click += BtnPin_Click;
+
+            // 3. Dugme za upis novog kontakta (EF_ADN)
+            var btnAddContact = CreateToolbarButton("➕ Dodaj kontakt", Color.FromArgb(46, 125, 50));
+            btnAddContact.Margin = new Padding(0, 0, 8, 0);
             btnAddContact.Click += BtnAddContact_Click;
 
-            // Dugme za upis nove poruke sa trenutnim timestamp-om na karticu
-            var btnAddSms = new Button
-            {
-                Text = "✉️ Upis poruke",
-                Location = new Point(495, 11),
-                Width = 130,
-                Height = 38,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(142, 68, 173),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            btnAddSms.FlatAppearance.BorderSize = 0;
+            // 4. Dugme za upis nove SMS poruke (EF_SMS)
+            var btnAddSms = CreateToolbarButton("✉️ Upis poruke", Color.FromArgb(142, 68, 173));
+            btnAddSms.Margin = new Padding(0);
             btnAddSms.Click += BtnAddSms_Click;
 
-            topPanel.Controls.Add(btnAddContact);
-            topPanel.Controls.Add(btnAddSms);
+            // Ubacujemo dugmiće u njihove kolone (Dock = Fill ih rasteže i skuplja sa prozorom)
+            buttonGrid.Controls.Add(_btnRead, 0, 0);
+            buttonGrid.Controls.Add(_btnPin, 1, 0);
+            buttonGrid.Controls.Add(btnAddContact, 2, 0);
+            buttonGrid.Controls.Add(btnAddSms, 3, 0);
 
-            _btnPin = new Button
+            // Posebna statusna traka na dnu prozora (nikada ne prekriva dugmiće ni sadržaj)
+            var statusBar = new Panel
             {
-                Text = "🔒 Unesi PIN",
-                Location = new Point(200, 11),
-                Width = 135,
-                Height = 38,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(55, 60, 70),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand
+                Dock = DockStyle.Bottom,
+                Height = 32,
+                BackColor = Color.FromArgb(28, 31, 38),
+                Padding = new Padding(15, 0, 15, 0)
             };
-            _btnPin.FlatAppearance.BorderSize = 0;
-            _btnPin.Click += BtnPin_Click;
 
             _lblStatus = new Label
             {
                 Text = "Spremno. Povežite USB čitač i kliknite na dugme.",
-                AutoSize = true,
-                Location = new Point(350, 20),
-                ForeColor = Color.LightGray
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.LightGray,
+                Font = new Font("Segoe UI", 9f),
+                AutoEllipsis = true // Ako je prozor baš uzak, stavlja "..." umesto da seče tekst
             };
+            statusBar.Controls.Add(_lblStatus);
 
-            topPanel.Controls.Add(_btnRead);
-            topPanel.Controls.Add(_btnPin);
-            topPanel.Controls.Add(_lblStatus);
-
+            // Glavni podeljeni kontejner (levo stablo fajlova, desno chat poruke)
             _splitContainer = new SplitContainer
             {
                 Dock = DockStyle.Fill,
@@ -121,6 +103,7 @@ namespace SimCardReader
                 BackColor = Color.FromArgb(45, 48, 56)
             };
 
+            // Zaglavlje levog panela (ISO 7816-4 stablo)
             var leftHeader = new Label
             {
                 Text = "  📂 ISO 7816-4 Stablo strukture kartice",
@@ -145,9 +128,10 @@ namespace SimCardReader
             _splitContainer.Panel1.Controls.Add(_treeData);
             _splitContainer.Panel1.Controls.Add(leftHeader);
 
+            // Zaglavlje desnog panela (Chat prikaz poruka)
             var rightHeader = new Label
             {
-                Text = "  💬 SMS Poruke (Uparivanje sa imenikom)",
+                Text = "  💬 SMS Poruke (Automatsko uparivanje sa imenikom)",
                 Dock = DockStyle.Top,
                 Height = 36,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -170,10 +154,31 @@ namespace SimCardReader
             _splitContainer.Panel2.Controls.Add(_chatPanel);
             _splitContainer.Panel2.Controls.Add(rightHeader);
 
+            // Redosled dodavanja je bitan za WinForms Dock sistem (Fill ide prvi, pa Top i Bottom)
             Controls.Add(_splitContainer);
-            Controls.Add(topPanel);
+            Controls.Add(buttonGrid);
+            Controls.Add(statusBar);
 
-            Load += (s, e) => { _splitContainer.SplitterDistance = 400; };
+            // Prilagođavamo širinu levog stabla (maksimalno 38% širine prozora kad je prozor manji)
+            Load += (s, e) => { _splitContainer.SplitterDistance = Math.Min(400, (int)(Width * 0.38)); };
+        }
+
+        // Pomoćna metoda koja kreira responzivno dugme koje se rasteže unutar ćelije
+        private static Button CreateToolbarButton(string text, Color backColor)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Dock = DockStyle.Fill,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = backColor,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                AutoEllipsis = true
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
         }
 
         private void BtnRead_Click(object? sender, EventArgs e)
@@ -412,162 +417,164 @@ namespace SimCardReader
                 Width = 325,
                 Height = 40,
                 Text = $"Unesite PIN1 kod (4–8 cifara).\nPreostalo pokušaja pre blokade: {remainingAttempts}",
-ForeColor = remainingAttempts == 1 ? Color.FromArgb(224, 108, 117) : Color.LightGray
-};
-var txtPin = new TextBox
-{
-Left = 20,
-Top = 68,
-Width = 325,
-MaxLength = 8,
-PasswordChar = '●',
-BackColor = Color.FromArgb(24, 26, 31),
-ForeColor = Color.White,
-Font = new Font("Consolas", 12f)
-};
-txtPin.KeyPress += (s, e) =>
-{
-if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
-e.Handled = true;
-};
-var btnOk = new Button
-{
-Text = "Otključaj",
-Left = 175,
-Top = 112,
-Width = 80,
-Height = 32,
-DialogResult = DialogResult.OK,
-FlatStyle = FlatStyle.Flat,
-BackColor = Color.FromArgb(0, 122, 204),
-ForeColor = Color.White
-};
-btnOk.FlatAppearance.BorderSize = 0;
-var btnCancel = new Button
-{
-Text = "Otkaži",
-Left = 265,
-Top = 112,
-Width = 80,
-Height = 32,
-DialogResult = DialogResult.Cancel,
-FlatStyle = FlatStyle.Flat,
-BackColor = Color.FromArgb(55, 60, 70),
-ForeColor = Color.White
-};
-btnCancel.FlatAppearance.BorderSize = 0;
-prompt.Controls.Add(lblInfo);
-prompt.Controls.Add(txtPin);
-prompt.Controls.Add(btnOk);
-prompt.Controls.Add(btnCancel);
-prompt.AcceptButton = btnOk;
-prompt.CancelButton = btnCancel;
-return prompt.ShowDialog(this) == DialogResult.OK ? txtPin.Text : null;
-}
-private void PopulateTree(SimDumpResult data)
-{
-_treeData.BeginUpdate();
-_treeData.Nodes.Clear();
-var mfNode = new TreeNode("📁 [3F00] Master File (MF)");
-mfNode.Nodes.Add($"🔑 [2FE2] ICCID: {data.Iccid}");
-_treeData.Nodes.Add(mfNode);
-var gsmNode = new TreeNode("📁 [7F20] DF_GSM (Mrežni registri)");
-gsmNode.Nodes.Add($"📡 [6F46] Operater (SPN): {data.OperatorName}");
-gsmNode.Nodes.Add($"🆔 [6F07] IMSI: {data.Imsi}");
-gsmNode.Nodes.Add($"📍 [6F7E] Poslednja lokacija (LOCI): {data.LocationInfo}");
-gsmNode.Nodes.Add($"🔐 [6F20] GSM Ključ (Kc): {data.KcKey}");
-gsmNode.Nodes.Add($"🔐 [6F52] GPRS Ključ (KcGPRS): {data.KcGprsKey}");
-var fplmnNode = new TreeNode($"🚫 [6F7B] Zabranjene mreže ({data.ForbiddenNetworks.Count})");
-foreach (var net in data.ForbiddenNetworks) fplmnNode.Nodes.Add(net);
-gsmNode.Nodes.Add(fplmnNode);
-var plmnNode = new TreeNode($"🌐 [6F30] Preferirane mreže ({data.PreferredNetworks.Count})");
-foreach (var net in data.PreferredNetworks) plmnNode.Nodes.Add(net);
-gsmNode.Nodes.Add(plmnNode);
-_treeData.Nodes.Add(gsmNode);
-var telNode = new TreeNode("📁 [7F10] DF_TELECOM (Korisnički podaci)");
-var contactsNode = new TreeNode($"📒 [6F3A] Imenik - EF_ADN ({data.Contacts.Count})");
-foreach (var c in data.Contacts)
-{
-contactsNode.Nodes.Add($"{c.Name} ➔ {c.Number}");
-}
-telNode.Nodes.Add(contactsNode);
-var callsNode = new TreeNode($"📞 [6F44] Poslednji pozivi - EF_LND ({data.LastDialed.Count})");
-foreach (var num in data.LastDialed)
-{
-callsNode.Nodes.Add(num);
-}
-telNode.Nodes.Add(callsNode);
-_treeData.Nodes.Add(telNode);
-mfNode.Expand();
-gsmNode.Expand();
-telNode.Expand();
-_treeData.EndUpdate();
-}
-private void RenderChat(SimDumpResult data)
-{
-_chatPanel.SuspendLayout();
-_chatPanel.Controls.Clear();
-if (data.Messages.Count == 0)
-{
-_chatPanel.Controls.Add(new Label
-{
-Text = "Nema sačuvanih SMS poruka na ovoj kartici.",
-AutoSize = true,
-ForeColor = Color.Gray,
-Location = new Point(15, 15)
-});
-_chatPanel.ResumeLayout();
-return;
-}
-int totalWidth = Math.Max(400, _chatPanel.ClientSize.Width - 35);
-int bubbleWidth = (int)(totalWidth * 0.78);
-int currentY = 15;
-var headerFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-var bodyFont = new Font("Segoe UI", 10f);
-foreach (var msg in data.Messages)
-{
-string contactDisplay = !string.IsNullOrEmpty(msg.ContactName)
-? $"{msg.ContactName} ({msg.SenderNumber})"
-: msg.SenderNumber;
-string headerText = msg.IsOutgoing
-? $"📤 Poslato za: {contactDisplay}   •   {msg.TimestampText}"
-: $"👤 {contactDisplay}   •   🕒 {msg.TimestampText}{(msg.IsUnread ? "  [NEPROČITANO]" : "")}";
-int innerWidth = bubbleWidth - 24;
-Size headerSize = TextRenderer.MeasureText(headerText, headerFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
-Size bodySize = TextRenderer.MeasureText(msg.Text, bodyFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
-int bubbleHeight = headerSize.Height + bodySize.Height + 28;
-int xPos = msg.IsOutgoing ? (totalWidth - bubbleWidth + 15) : 15;
-var bubble = new Panel
-{
-Location = new Point(xPos, currentY),
-Size = new Size(bubbleWidth, bubbleHeight),
-BackColor = msg.IsOutgoing ? Color.FromArgb(24, 78, 119) : Color.FromArgb(37, 42, 52)
-};
-var lblHeader = new Label
-{
-Text = headerText,
-Location = new Point(12, 10),
-Size = new Size(innerWidth, headerSize.Height + 4),
-ForeColor = msg.IsOutgoing
-? Color.FromArgb(144, 224, 239)
-: (!string.IsNullOrEmpty(msg.ContactName) ? Color.FromArgb(86, 182, 194) : Color.FromArgb(229, 192, 123)),
-Font = headerFont
-};
-var lblBody = new Label
-{
-Text = msg.Text,
-Location = new Point(12, 10 + headerSize.Height + 6),
-Size = new Size(innerWidth, bodySize.Height + 6),
-ForeColor = Color.White,
-Font = bodyFont
-};
-bubble.Controls.Add(lblHeader);
-bubble.Controls.Add(lblBody);
-_chatPanel.Controls.Add(bubble);
-currentY += bubbleHeight + 12;
-}
-_chatPanel.Controls.Add(new Panel { Location = new Point(0, currentY), Size = new Size(10, 10) });
-_chatPanel.ResumeLayout();
-}
-}
+                ForeColor = remainingAttempts == 1 ? Color.FromArgb(224, 108, 117) : Color.LightGray
+            };
+
+            var txtPin = new TextBox
+            {
+                Left = 20,
+                Top = 68,
+                Width = 325,
+                MaxLength = 8,
+                PasswordChar = '●',
+                BackColor = Color.FromArgb(24, 26, 31),
+                ForeColor = Color.White,
+                Font = new Font("Consolas", 12f)
+            };
+                txtPin.KeyPress += (s, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+                e.Handled = true;
+            };
+            var btnOk = new Button
+            {
+                Text = "Otključaj",
+                Left = 175,
+                Top = 112,
+                Width = 80,
+                Height = 32,
+                DialogResult = DialogResult.OK,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(0, 122, 204),
+                ForeColor = Color.White
+            };
+                btnOk.FlatAppearance.BorderSize = 0;
+            var btnCancel = new Button
+            {
+                Text = "Otkaži",
+                Left = 265,
+                Top = 112,
+                Width = 80,
+                Height = 32,
+                DialogResult = DialogResult.Cancel,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(55, 60, 70),
+                ForeColor = Color.White
+            };
+                btnCancel.FlatAppearance.BorderSize = 0;
+                prompt.Controls.Add(lblInfo);
+                prompt.Controls.Add(txtPin);
+                prompt.Controls.Add(btnOk);
+                prompt.Controls.Add(btnCancel);
+                prompt.AcceptButton = btnOk;
+                prompt.CancelButton = btnCancel;
+            return prompt.ShowDialog(this) == DialogResult.OK ? txtPin.Text : null;
+                
+        }
+        private void PopulateTree(SimDumpResult data)
+        {
+                _treeData.BeginUpdate();
+                _treeData.Nodes.Clear();
+            var mfNode = new TreeNode("📁 [3F00] Master File (MF)");
+               mfNode.Nodes.Add($"🔑 [2FE2] ICCID: {data.Iccid}");
+               _treeData.Nodes.Add(mfNode);
+            var gsmNode = new TreeNode("📁 [7F20] DF_GSM (Mrežni registri)");
+               gsmNode.Nodes.Add($"📡 [6F46] Operater (SPN): {data.OperatorName}");
+               gsmNode.Nodes.Add($"🆔 [6F07] IMSI: {data.Imsi}");
+               gsmNode.Nodes.Add($"📍 [6F7E] Poslednja lokacija (LOCI): {data.LocationInfo}");
+               gsmNode.Nodes.Add($"🔐 [6F20] GSM Ključ (Kc): {data.KcKey}");
+               gsmNode.Nodes.Add($"🔐 [6F52] GPRS Ključ (KcGPRS): {data.KcGprsKey}");
+            var fplmnNode = new TreeNode($"🚫 [6F7B] Zabranjene mreže ({data.ForbiddenNetworks.Count})");
+               foreach (var net in data.ForbiddenNetworks) fplmnNode.Nodes.Add(net);
+               gsmNode.Nodes.Add(fplmnNode);
+            var plmnNode = new TreeNode($"🌐 [6F30] Preferirane mreže ({data.PreferredNetworks.Count})");
+               foreach (var net in data.PreferredNetworks) plmnNode.Nodes.Add(net);
+               gsmNode.Nodes.Add(plmnNode);
+               _treeData.Nodes.Add(gsmNode);
+            var telNode = new TreeNode("📁 [7F10] DF_TELECOM (Korisnički podaci)");
+            var contactsNode = new TreeNode($"📒 [6F3A] Imenik - EF_ADN ({data.Contacts.Count})");
+               foreach (var c in data.Contacts)
+        {
+        contactsNode.Nodes.Add($"{c.Name} ➔ {c.Number}");
+        }
+        telNode.Nodes.Add(contactsNode);
+            var callsNode = new TreeNode($"📞 [6F44] Poslednji pozivi - EF_LND ({data.LastDialed.Count})");
+               foreach (var num in data.LastDialed)
+               {
+               callsNode.Nodes.Add(num);
+               }
+        telNode.Nodes.Add(callsNode);
+        _treeData.Nodes.Add(telNode);
+        mfNode.Expand();
+        gsmNode.Expand();
+        telNode.Expand();
+        _treeData.EndUpdate();
+        }
+        private void RenderChat(SimDumpResult data)
+        {
+            _chatPanel.SuspendLayout();
+            _chatPanel.Controls.Clear();
+            if (data.Messages.Count == 0)
+            {
+            _chatPanel.Controls.Add(new Label
+            {
+            Text = "Nema sačuvanih SMS poruka na ovoj kartici.",
+            AutoSize = true,
+            ForeColor = Color.Gray,
+            Location = new Point(15, 15)
+            });
+            _chatPanel.ResumeLayout();
+            return;
+            }
+        int totalWidth = Math.Max(400, _chatPanel.ClientSize.Width - 35);
+        int bubbleWidth = (int)(totalWidth * 0.78);
+        int currentY = 15;
+            var headerFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            var bodyFont = new Font("Segoe UI", 10f);
+                foreach (var msg in data.Messages)
+            {
+                string contactDisplay = !string.IsNullOrEmpty(msg.ContactName)
+                    ? $"{msg.ContactName} ({msg.SenderNumber})"
+                    : msg.SenderNumber;
+                string headerText = msg.IsOutgoing
+                    ? $"📤 Poslato za: {contactDisplay}   •   {msg.TimestampText}"
+                    : $"👤 {contactDisplay}   •   🕒 {msg.TimestampText}{(msg.IsUnread ? "  [NEPROČITANO]" : "")}";
+                int innerWidth = bubbleWidth - 24;
+                    Size headerSize = TextRenderer.MeasureText(headerText, headerFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
+                    Size bodySize = TextRenderer.MeasureText(msg.Text, bodyFont, new Size(innerWidth, 0), TextFormatFlags.WordBreak);
+                int bubbleHeight = headerSize.Height + bodySize.Height + 28;
+                int xPos = msg.IsOutgoing ? (totalWidth - bubbleWidth + 15) : 15;
+            var bubble = new Panel
+            {
+                Location = new Point(xPos, currentY),
+                Size = new Size(bubbleWidth, bubbleHeight),
+                BackColor = msg.IsOutgoing ? Color.FromArgb(24, 78, 119) : Color.FromArgb(37, 42, 52)
+            };
+            var lblHeader = new Label
+            {
+                Text = headerText,
+                Location = new Point(12, 10),
+                Size = new Size(innerWidth, headerSize.Height + 4),
+                ForeColor = msg.IsOutgoing
+                ? Color.FromArgb(144, 224, 239)
+                : (!string.IsNullOrEmpty(msg.ContactName) ? Color.FromArgb(86, 182, 194) : Color.FromArgb(229, 192, 123)),
+                Font = headerFont
+            };
+            var lblBody = new Label
+            {
+            Text = msg.Text,
+            Location = new Point(12, 10 + headerSize.Height + 6),
+            Size = new Size(innerWidth, bodySize.Height + 6),
+            ForeColor = Color.White,
+            Font = bodyFont
+            };
+            bubble.Controls.Add(lblHeader);
+            bubble.Controls.Add(lblBody);
+            _chatPanel.Controls.Add(bubble);
+            currentY += bubbleHeight + 12;
+            }
+            _chatPanel.Controls.Add(new Panel { Location = new Point(0, currentY), Size = new Size(10, 10) });
+            _chatPanel.ResumeLayout();
+        }
+    }
 }
